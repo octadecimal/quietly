@@ -1,0 +1,14 @@
+{
+  "name": "quietly",
+  "private": true,
+  "workspaces": ["apps/*"],
+  "engines": { "node": "24.x", "npm": "11.x" },
+  "scripts": {
+    "dev": "npm run build -w @quietly/api && npm run start -w @quietly/api",
+    "start": "npm run start -w @quietly/api",
+    "build": "npm run build --workspaces",
+    "typecheck": "npm run typecheck --workspaces",
+    "test": "npm run test --workspaces"
+  },
+  "devDependencies": { "typescript": "5.9.3" }
+}
