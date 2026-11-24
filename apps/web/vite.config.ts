@@ -12,13 +12,13 @@ export default defineConfig({
   plugins: [react(), tailwind()],
   server: {
     host: '127.0.0.1',
-    port: Number(process.env.QUIETLY_WEB_PORT ?? 5173),
+    port: Number(process.env.QUIETLY_WEB_PORT ?? 4445),
     strictPort: true,
     proxy,
   },
   preview: {
     host: '127.0.0.1',
-    port: Number(process.env.QUIETLY_WEB_PORT ?? 5173),
+    port: Number(process.env.QUIETLY_WEB_PORT ?? 4445),
     strictPort: true,
     proxy,
   },
