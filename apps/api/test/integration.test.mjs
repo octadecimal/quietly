@@ -10,12 +10,13 @@ import { Database } from '../dist/database.js';
 import { createApp } from '../dist/main.js';
 
 const origin = 'http://localhost:5173';
+const nativeOrigin = 'https://localhost';
 const password = 'synthetic-passphrase';
 let serial = 0;
 
 async function fixture(t) {
   const dataDir = await mkdtemp(join(tmpdir(), 'quietly-test-'));
-  const config = { dataDir, origins: [origin], secureCookies: false };
+  const config = { dataDir, origins: [origin], nativeOrigins: [nativeOrigin], secureCookies: false };
   let app;
   let url;
   async function restart() {
@@ -399,6 +400,94 @@ const sendChat = (socket, matchId, clientMessageId, text) =>
 const history = (api, cookie, matchId, query = '') => api.request('/matches/' + matchId + '/messages' + query, { cookie });
 const read = (api, cookie, matchId, throughMessageId) => api.request('/matches/' + matchId + '/read', {
   method: 'POST', cookie, body: { throughMessageId },
+});
+
+test('native bearer sessions support photos and chat, rotate on login, and revoke or expire', async t => {
+  const api = await fixture(t);
+  const credentials = { email: 'native@example.test', password, dateOfBirth: '1997-04-05', isIntrovert: true };
+  const negotiate = { 'X-Quietly-Session': 'bearer' };
+  const register = options => api.request('/auth/register', { method: 'POST', body: credentials, ...options });
+  assert.equal((await register({ headers: negotiate })).status, 403);
+  assert.equal((await register({ requestOrigin: nativeOrigin })).status, 403);
+  const signedUp = await register({ requestOrigin: nativeOrigin, headers: negotiate });
+  assert.equal(signedUp.status, 201);
+  const { account, token } = signedUp.body;
+  assert.match(token, /^[\w-]{43}$/);
+  assert.equal(signedUp.setCookie, null);
+
+  const authorization = token => ({ Authorization: 'Bearer ' + token });
+  const native = (path, options = {}, session = token) => api.request(path, {
+    requestOrigin: nativeOrigin, ...options, headers: { ...authorization(session), ...options.headers },
+  });
+  const web = await api.register();
+  assert.deepEqual((await native('/auth/me')).body, account);
+  assert.equal((await api.request('/auth/me', { requestOrigin: nativeOrigin, cookie: web.cookie })).status, 403);
+  assert.equal((await api.request('/auth/me', { headers: authorization(token) })).status, 403);
+  assert.equal((await api.request('/auth/me', { cookie: web.cookie, headers: { Authorization: 'Basic bad' } })).status, 401);
+  assert.equal((await native('/auth/me', { cookie: web.cookie, headers: { Authorization: 'Bearer bad' } })).status, 401);
+  assert.equal((await api.request('/profile', { method: 'PATCH', requestOrigin: nativeOrigin, cookie: web.cookie, body: completeProfile })).status, 403);
+  assert.equal((await native('/profile', { method: 'PATCH', requestOrigin: null, body: completeProfile })).status, 403);
+  assert.equal((await native('/profile', { method: 'PATCH', body: completeProfile })).status, 200);
+
+  const bytes = await sharp({ create: { width: 8, height: 8, channels: 3, background: 'red' } }).png().toBuffer();
+  const photo = await native('/profile/photo', { method: 'POST', body: photoForm(bytes) });
+  assert.equal(photo.status, 201);
+  const photoPath = photo.body.photoUrl.slice(4);
+  assert.equal((await api.request(photoPath)).status, 401);
+  assert.equal((await native(photoPath)).headers.get('content-type'), 'image/webp');
+  const demo = (await native('/discovery')).body.profiles.find(person => person.isDemo);
+  const match = (await native('/likes/' + demo.id, { method: 'POST' })).body.match;
+
+  const socketWith = (session, requestOrigin = nativeOrigin, cookie) => {
+    const socket = socketFor(t, api, cookie, requestOrigin);
+    socket.auth = { token: session };
+    return socket;
+  };
+  await refuseConnection(socketWith(token, 'https://untrusted.example.test'));
+  await refuseConnection(socketWith(token, origin, web.cookie), 'Sign in required');
+  await refuseConnection(socketWith(null, nativeOrigin, web.cookie), 'Sign in required');
+  await refuseConnection(socketWith(null, origin, web.cookie), 'Sign in required');
+  await refuseConnection(socketFor(t, api, web.cookie, nativeOrigin), 'Sign in required');
+  const socket = socketWith(token);
+  const connected = event(socket, 'connect');
+  socket.connect();
+  await connected;
+  assert.equal((await sendChat(socket, match.id, 'native-1', 'Hello from Android')).ok, true);
+  const revoked = event(socket, 'disconnect');
+  const signIn = await native('/auth/login', { method: 'POST', body: { email: credentials.email, password }, headers: negotiate });
+  assert.equal(signIn.status, 200);
+  assert.equal(signIn.setCookie, null);
+  await revoked;
+  assert.equal((await native('/auth/me')).status, 401);
+  const rotated = signIn.body.token;
+  assert.notEqual(rotated, token);
+  await api.restart();
+  assert.equal((await native('/auth/me', {}, rotated)).status, 200);
+  assert.equal((await native('/auth/logout', { method: 'POST' }, rotated)).status, 204);
+  assert.equal((await native('/auth/me', {}, rotated)).status, 401);
+  await refuseConnection(socketWith(rotated), 'Sign in required');
+  assert.equal((await api.request('/auth/me', { cookie: web.cookie })).status, 200);
+
+  const fresh = await api.request('/auth/login', { method: 'POST', requestOrigin: nativeOrigin,
+    cookie: web.cookie, headers: negotiate, body: { email: credentials.email, password } });
+  assert.equal(fresh.status, 200);
+  assert.equal(fresh.setCookie, null);
+  assert.equal((await api.request('/auth/me', { cookie: web.cookie })).status, 200);
+  const expiring = socketWith(fresh.body.token);
+  const ready = event(expiring, 'connect');
+  expiring.connect();
+  await ready;
+  api.database.run('UPDATE sessions SET expires_at = 0 WHERE user_id = ?', account.id);
+  assert.equal((await native('/auth/me', {}, fresh.body.token)).status, 401);
+  assert.equal((await sendChat(expiring, match.id, 'native-2', 'Expired')).error.code, 'UNAUTHENTICATED');
+  await refuseConnection(socketWith(fresh.body.token), 'Sign in required');
+
+  const deletion = await api.request('/auth/login', { method: 'POST', requestOrigin: nativeOrigin,
+    headers: negotiate, body: { email: credentials.email, password } });
+  const deleted = await native('/account', { method: 'DELETE' }, deletion.body.token);
+  assert.equal(deleted.status, 204);
+  assert.equal(deleted.setCookie, null);
+  assert.equal((await native('/auth/me', {}, deletion.body.token)).status, 401);
 });
 
 test('socket validates origins and sessions on connect and rechecks revocation on every write', async t => {

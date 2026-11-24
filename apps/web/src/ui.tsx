@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { errorText, type Profile } from './api';
+import { bundledPhoto, errorText, loadAndroidPhoto, type Profile } from './api';
+import { isAndroid } from './android';
 
 export function ErrorNotice({ message, retry }: { message: string; retry?: () => void }) {
   if (!message) return null;
@@ -9,12 +10,34 @@ export function ErrorNotice({ message, retry }: { message: string; retry?: () =>
   </div>;
 }
 
+export function usePhoto(path: string | null) {
+  const protectedPhoto = isAndroid() && !!path && !bundledPhoto.test(path);
+  const [loaded, setLoaded] = useState<{ path: string; url: string }>();
+  useEffect(() => {
+    if (!protectedPhoto || !path) return;
+    const controller = new AbortController();
+    let objectUrl: string | undefined;
+    controller.signal.addEventListener('abort', () => {
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+      setLoaded(previous => previous?.url === objectUrl ? undefined : previous);
+    }, { once: true });
+    void loadAndroidPhoto(path, controller).then(blob => {
+      if (!blob || controller.signal.aborted) return;
+      objectUrl = URL.createObjectURL(blob);
+      setLoaded({ path, url: objectUrl });
+    }).catch(() => {});
+    return () => controller.abort();
+  }, [path, protectedPhoto]);
+  return protectedPhoto ? loaded?.path === path ? loaded.url : null : path;
+}
+
 export function Portrait({ profile }: { profile: Pick<Profile, 'name' | 'photoUrl' | 'isDemo'> }) {
   const [failed, setFailed] = useState<string | null>(null);
+  const photo = usePhoto(profile.photoUrl);
   const initials = profile.name.trim().split(/\s+/).slice(0, 2).map(name => name[0]?.toUpperCase()).join('');
   return <div className="portrait">
-    {profile.photoUrl && failed !== profile.photoUrl
-      ? <img src={profile.photoUrl} alt="" onError={() => setFailed(profile.photoUrl)} />
+    {photo && failed !== photo
+      ? <img src={photo} alt="" onError={() => setFailed(photo)} />
       : <span className="initials" aria-hidden="true">{initials}</span>}
     {profile.isDemo && <span className="demo-tag">Demo profile</span>}
   </div>;

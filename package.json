@@ -11,7 +11,11 @@
     "build": "npm run build --workspaces",
     "typecheck": "npm run typecheck --workspaces",
     "test": "npm run test --workspaces",
-    "e2e": "npm run build && playwright test"
+    "e2e": "npm run build && playwright test",
+    "android:sync:debug": "node apps/web/scripts/android.mjs debug sync",
+    "android:sync:release": "node apps/web/scripts/android.mjs release sync",
+    "android:debug": "node apps/web/scripts/android.mjs debug build",
+    "android:release": "node apps/web/scripts/android.mjs release build"
   },
   "devDependencies": {
     "@playwright/test": "1.65.1",

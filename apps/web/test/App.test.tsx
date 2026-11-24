@@ -2,9 +2,22 @@ import { act, cleanup, render, screen, waitFor, within } from '@testing-library/
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { App } from '../src/App';
+import { api, loadAndroidPhoto } from '../src/api';
+import { resetAndroidRuntime } from '../src/android';
 
-const mock = vi.hoisted(() => ({ io: vi.fn() }));
+const mock = vi.hoisted(() => ({
+  io: vi.fn(), platform: vi.fn(() => 'web'),
+  secure: { load: vi.fn(), save: vi.fn(), clear: vi.fn() },
+  addListener: vi.fn(), minimizeApp: vi.fn(),
+}));
 vi.mock('socket.io-client', () => ({ io: mock.io }));
+vi.mock('@capacitor/core', () => ({
+  Capacitor: { getPlatform: mock.platform },
+  registerPlugin: () => mock.secure,
+}));
+vi.mock('@capacitor/app', () => ({ App: {
+  addListener: mock.addListener, minimizeApp: mock.minimizeApp, getState: async () => ({ isActive: true }),
+} }));
 
 const matchId = 'aa98ebfe-220d-499a-93ca-c839ed3c6081';
 const account = { id: 'me', email: 'me@example.test', profileComplete: true };
@@ -60,8 +73,173 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  resetAndroidRuntime();
+  mock.platform.mockReturnValue('web');
   vi.unstubAllGlobals();
   vi.clearAllMocks();
+});
+
+test('Android ignores a stale 401 after sign-in and never fetches an arbitrary portrait URL', async () => {
+  mock.platform.mockReturnValue('android');
+  const old = 'a'.repeat(43);
+  const next = 'b'.repeat(43);
+  const origin = 'https://test.example';
+  mock.secure.load.mockResolvedValue({ apiOrigin: origin, token: old });
+  mock.secure.save.mockResolvedValue(undefined);
+  let settle!: (result: Response) => void;
+  const pending = new Promise<Response>(resolve => { settle = resolve; });
+  request.mockImplementation(async (url, options) => {
+    const headers = new Headers(options?.headers);
+    if (url === origin + '/api/auth/login') {
+      expect(headers.get('X-Quietly-Session')).toBe('bearer');
+      expect(headers.get('Authorization')).toBe('Bearer ' + old);
+      return response({ account, token: next });
+    }
+    if (url === origin + '/api/profile') return pending;
+    if (url === origin + '/api/profile/photo') {
+      expect(headers.get('Authorization')).toBe('Bearer ' + next);
+      expect(headers.get('Content-Type')).toBe(null);
+      expect((options?.body as FormData).get('photo')).toMatchObject({ name: 'portrait.png' });
+      return response({ photoUrl: '/api/photos/portrait.webp' }, 201);
+    }
+    throw new Error('Unexpected request');
+  });
+  const outdated = api.profile();
+  await waitFor(() => expect(request).toHaveBeenCalledTimes(1));
+  await expect(api.login({ email: account.email, password: 'test-password' })).resolves.toEqual(account);
+  settle(response(null, 401));
+  await expect(outdated).rejects.toMatchObject({ name: 'AbortError' });
+  expect(mock.secure.save).toHaveBeenCalledWith({ token: next });
+  expect(mock.secure.clear).not.toHaveBeenCalled();
+  await api.uploadPhoto(new File(['bytes'], 'portrait.png', { type: 'image/png' }));
+  await expect(loadAndroidPhoto('https://other.example/api/photos/picture.webp', new AbortController())).resolves.toBeUndefined();
+  expect(request).toHaveBeenCalledTimes(3);
+});
+
+test('Android restores its bearer session, revokes photo URLs and keeps the session on offline sign-out', async () => {
+  const token = 'a'.repeat(43);
+  const origin = 'http://127.0.0.1:3001';
+  const photoUrl = '/api/photos/11111111-1111-1111-1111-111111111111-22222222-2222-2222-2222-222222222222.webp';
+  mock.platform.mockReturnValue('android');
+  mock.secure.load.mockResolvedValue({ apiOrigin: origin, token });
+  mock.secure.clear.mockResolvedValue(undefined);
+  mock.addListener.mockResolvedValue({ remove: async () => {} });
+  const create = vi.fn(() => 'blob:quietly-photo');
+  const revoke = vi.fn();
+  vi.stubGlobal('URL', class extends URL {
+    static createObjectURL = create;
+    static revokeObjectURL = revoke;
+  });
+  let offline = true;
+  request.mockImplementation(async (url, options) => {
+    expect(new Headers(options?.headers).get('Authorization')).toBe('Bearer ' + token);
+    expect(options?.credentials).toBe('omit');
+    if (url === origin + '/api/auth/me') return response(account);
+    if (url === origin + '/api/matches') return response({ matches: [] });
+    if (url === origin + '/api/discovery') return response({ profiles: [demo] });
+    if (url === origin + '/api/profile') return response({ profile: { ...demo, photoUrl } });
+    if (url === origin + photoUrl) return new Response(new Blob(['photo'], { type: 'image/webp' }));
+    if (url === origin + '/api/auth/logout') {
+      if (offline) throw new Error('Offline');
+      return response(null, 204);
+    }
+    return response(null, 404);
+  });
+  const user = userEvent.setup();
+  render(<App />);
+  await screen.findByRole('heading', { name: 'Find your kind of company.' });
+  const article = await screen.findByRole('article', { name: 'Milo, 30' });
+  expect(article.querySelector('img')?.getAttribute('src')).toBe(demo.photoUrl);
+  expect(mock.io).toHaveBeenCalledWith(origin, expect.objectContaining({
+    auth: { token }, withCredentials: false, transports: ['websocket'],
+  }));
+  await user.click(screen.getByRole('link', { name: 'You' }));
+  await waitFor(() => expect(screen.getByAltText('Your profile photo').getAttribute('src')).toBe('blob:quietly-photo'));
+  await user.click(screen.getByRole('button', { name: 'Sign out' }));
+  await screen.findByRole('alert');
+  expect(mock.secure.clear).not.toHaveBeenCalled();
+  expect(screen.getByRole('navigation')).toBeTruthy();
+  offline = false;
+  await user.click(screen.getByRole('button', { name: 'Sign out' }));
+  await screen.findByRole('heading', { name: 'Welcome back.' });
+  expect(mock.secure.clear).toHaveBeenCalledTimes(1);
+  expect(revoke).toHaveBeenCalledWith('blob:quietly-photo');
+});
+
+test('Android Back dismisses a dialog, returns from chat, then minimizes from Discover', async () => {
+  mock.platform.mockReturnValue('android');
+  mock.secure.load.mockResolvedValue({ apiOrigin: 'http://127.0.0.1:3001', token: 'a'.repeat(43) });
+  mock.addListener.mockResolvedValue({ remove: async () => {} });
+  window.history.replaceState(null, '', '/#/matches/' + matchId);
+  request.mockImplementation(async url => {
+    if (url.endsWith('/auth/me')) return response(account);
+    if (url.endsWith('/matches')) return response({ matches: [match] });
+    if (url.endsWith('/messages')) return response({ messages: [], nextBefore: null });
+    if (url.endsWith('/discovery')) return response({ profiles: [] });
+    return response(null, 404);
+  });
+  render(<App />);
+  await waitFor(() => expect(window.location.hash).toBe('#/matches/' + matchId));
+  await screen.findByRole('navigation');
+  const back = mock.addListener.mock.calls.find(([name]) => name === 'backButton')?.[1];
+  expect(typeof back).toBe('function');
+  const dialog = document.createElement('dialog');
+  dialog.open = true;
+  dialog.addEventListener('cancel', () => dialog.remove());
+  document.body.append(dialog);
+  try {
+    act(() => back());
+    expect(dialog.isConnected).toBe(false);
+    expect(window.location.hash).toBe('#/matches/' + matchId);
+    act(() => back());
+    await waitFor(() => expect(window.location.hash).toBe('#/matches'));
+    act(() => back());
+    await waitFor(() => expect(window.location.hash).toBe('#/discover'));
+    act(() => back());
+    expect(mock.minimizeApp).toHaveBeenCalledTimes(1);
+  } finally {
+    dialog.remove();
+  }
+});
+
+test('Android reconnects only after a foreground session check and revalidates onboarding on resume', async () => {
+  mock.platform.mockReturnValue('android');
+  mock.secure.load.mockResolvedValue({ apiOrigin: 'http://127.0.0.1:3001', token: 'a'.repeat(43) });
+  mock.secure.clear.mockResolvedValue(undefined);
+  mock.addListener.mockResolvedValue({ remove: async () => {} });
+  let lookup: Promise<Response> | undefined;
+  request.mockImplementation(async url => {
+    if (url.endsWith('/auth/me')) return lookup ?? response(account);
+    if (url.endsWith('/matches')) return response({ matches: [] });
+    if (url.endsWith('/discovery')) return response({ profiles: [] });
+    return response(null, 404);
+  });
+  const first = render(<App />);
+  await screen.findByRole('heading', { name: 'Find your kind of company.' });
+  const state = () => mock.addListener.mock.calls.filter(([name]) => name === 'appStateChange').at(-1)?.[1];
+  expect(typeof state()).toBe('function');
+  let settle!: (result: Response) => void;
+  lookup = new Promise(resolve => { settle = resolve; });
+  act(() => state()({ isActive: false }));
+  expect(socket.connected).toBe(false);
+  act(() => state()({ isActive: true }));
+  expect(socket.connected).toBe(false);
+  act(() => state()({ isActive: false }));
+  await act(async () => { settle(response(account)); });
+  expect(socket.connected).toBe(false);
+  lookup = undefined;
+  act(() => state()({ isActive: true }));
+  await waitFor(() => expect(socket.connected).toBe(true));
+
+  first.unmount();
+  lookup = Promise.resolve(response({ ...account, profileComplete: false }));
+  render(<App />);
+  await screen.findByRole('heading', { name: 'Make yourself at home.' });
+  act(() => state()({ isActive: false }));
+  lookup = Promise.resolve(response(null, 401));
+  act(() => state()({ isActive: true }));
+  await screen.findByRole('heading', { name: 'Welcome back.' });
+  expect(mock.secure.clear).toHaveBeenCalledTimes(1);
 });
 
 test('auth guard restores a session and resets the shell on sign-out', async () => {

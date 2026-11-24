@@ -31,6 +31,7 @@ Integration and browser tests start loopback servers with disposable SQLite and 
 | `QUIETLY_WEB_PORT` | `5173`. The web server binds to loopback. For a custom port, include its browser origin in `QUIETLY_ORIGINS`. |
 | `QUIETLY_DATA_DIR` | Repository-root `.quietly/`. Holds `quietly.sqlite`, SQLite WAL sidecars if present, and `uploads/`. Use an absolute path to place data elsewhere. |
 | `QUIETLY_ORIGINS` | Comma-separated exact origins. Defaults to both `http://localhost` and `http://127.0.0.1` on the API port and port 5173. The frontend dev proxy should forward `/api` and the WebSocket upgrade on `/socket.io`. |
+| `QUIETLY_NATIVE_ORIGINS` | Comma-separated exact origins for Android bearer sessions. Empty by default. Use `http://localhost` for the USB debug app or `https://localhost` for a release build. Keep these separate from the web cookie origins. |
 | `QUIETLY_SECURE_COOKIES` | Set to `true` only when accessing the API over HTTPS. The local HTTP default is `false`. |
 
 The backend uses one local process per data directory. SQLite opens schema version 1 and seeds demos on startup. Existing seed rows keep their data. Reports can be reviewed locally with a SQLite client, for example:
@@ -40,6 +41,42 @@ sqlite3 -readonly .quietly/quietly.sqlite "SELECT id, reporter_id, target_id, re
 ```
 
 The data directory contains private account and conversation data. Back up the SQLite database and uploads together with the API stopped.
+
+## Android prototype
+
+Install JDK 21 and set `JAVA_HOME` to it. Install Android SDK Platform 36, Build Tools 35.0.0, and Platform Tools. Set `ANDROID_HOME` to the SDK and make `adb` available on your path. In Android Studio, select JDK 21 as the Gradle JDK. The checked-in Gradle wrapper builds the Capacitor project with min SDK 24 and target SDK 36.
+
+From the repository root, build the APK, connect a USB-debugging authorized phone, and install it.
+
+```sh
+npm ci
+npm run android:debug
+adb devices
+adb reverse tcp:3001 tcp:3001
+adb install -r apps/web/android/app/build/outputs/apk/debug/app-debug.apk
+```
+
+The debug app loads its bundled Vite assets and connects to `http://127.0.0.1:3001` over the USB reverse tunnel. Start a disposable backend in a separate terminal from the same worktree. This PowerShell example also allows a browser at port 5175 for two-account testing.
+
+```powershell
+$env:PORT = '3001'
+$env:QUIETLY_NATIVE_ORIGINS = 'http://localhost'
+$env:QUIETLY_ORIGINS = 'http://127.0.0.1:5175'
+$env:QUIETLY_DATA_DIR = New-Item -ItemType Directory (Join-Path ([IO.Path]::GetTempPath()) "quietly-android-$([guid]::NewGuid())")
+npm run dev:api
+```
+
+For the browser, start `npm run dev:web` in another terminal with `PORT=3001` and `QUIETLY_WEB_PORT=5175` in that terminal's environment. Open [Quietly on port 5175](http://127.0.0.1:5175) and check [API health](http://127.0.0.1:3001/api/health). Keep the backend and USB connection active while using the debug app. Stop the backend with Ctrl+C and run `adb reverse --remove tcp:3001` when finished.
+
+`npm run android:sync:debug` prepares the bundled assets for opening `apps/web/android` in Android Studio. For an unsigned release build, set `QUIETLY_ANDROID_RELEASE_API` to the HTTPS backend origin and run `npm run android:release`. The release backend must allow the app's `https://localhost` origin and serve API and WebSocket traffic over TLS. The release build rejects HTTP and requires an explicit backend origin. CI publishes the debug APK under the `quietly-android-debug` artifact.
+
+### Check on a phone
+
+1. Register, complete onboarding, upload a portrait, and open your profile. The portrait should render. Sign in as a compatible second account in the browser to check that this account can see the photo in Discover.
+2. Match the two accounts and exchange messages. Background the app, send another message from the browser, and resume. The open chat and unread state should reconcile. Open a profile dialog and press Back to close it. Further presses should return to Matches, then Discover, then minimize Quietly. Check that the keyboard leaves the message composer reachable.
+3. Relaunch the app and confirm the session is restored. Disconnect the tunnel and try to sign out. The app should show a connection error and keep the session. Restore the tunnel, sign out, and relaunch. The app should open to sign-in. Account deletion also clears the app session.
+
+Android login and registration send `X-Quietly-Session: bearer` from an allowed native origin and receive `{ account, token }`. The app uses `Authorization: Bearer <token>` for API requests, uploads, and protected photos, and Socket.IO `auth: { token }` for chat. Android Keystore protects the encrypted token in private storage excluded from backup. The backend stores only the token hash, with the same seven-day expiry and revocation rules as web sessions.
 
 ## HTTP API
 

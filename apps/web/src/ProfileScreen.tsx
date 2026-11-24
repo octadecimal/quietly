@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, errorText, genders, type Account, type Gender, type OwnProfile } from './api';
 import { draftFrom, validateProfile, type ProfileDraft } from './forms';
 import { finishOnboarding, setSession } from './state';
-import { ConfirmDialog, ErrorNotice } from './ui';
+import { ConfirmDialog, ErrorNotice, usePhoto } from './ui';
 
 export function ProfileScreen({ account, onboarding }: { account: Account; onboarding: boolean }) {
   const [profile, setProfile] = useState<OwnProfile | null | undefined>();
@@ -170,9 +170,10 @@ function PhotoEditor({ initialUrl }: { initialUrl: string | null }) {
     }
   }
 
+  const source = usePhoto(photo);
   return <section className="account-controls" aria-labelledby="photo-heading">
     <h2 id="photo-heading">Profile photo</h2>
-    {photo && <img className="own-portrait" src={photo} alt="Your profile photo" />}
+    {source && <img className="own-portrait" src={source} alt="Your profile photo" />}
     <label className="file-label">Choose a portrait<input ref={input} type="file" accept="image/jpeg,image/png,image/webp"
       onChange={event => { setFile(event.target.files?.[0] ?? null); setError(''); }} disabled={busy} /></label>
     <p className="small muted">Optional. JPEG, PNG or WebP, up to 4 MiB.</p>
