@@ -7,6 +7,7 @@ type Connection = 'offline' | 'connecting' | 'online';
 type Pending = { input: MessageInput; error: string };
 interface Thread {
   messages: readonly Message[];
+  historyEnd: number | null;
   nextBefore: number | null;
   ready: boolean;
   loading: boolean;
@@ -29,7 +30,7 @@ const initial: Quietly = {
   matches: null, matchesError: '', threads: {},
 };
 export const emptyThread: Thread = {
-  messages: [], nextBefore: null, ready: false, loading: false, error: '', readError: '', pending: null,
+  messages: [], historyEnd: null, nextBefore: null, ready: false, loading: false, error: '', readError: '', pending: null,
 };
 const store = hookstate<Quietly>(initial);
 
@@ -114,8 +115,10 @@ export function setSession(account: Account | null) {
 
 async function verifySession(active: Runtime) {
   try {
-    await api.me();
-    if (runtime === active) active.socket.connect();
+    const account = await api.me();
+    if (runtime !== active) return;
+    if (account.id !== active.accountId) setSession(null);
+    else active.socket.connect();
   } catch (error) {
     if (runtime === active && error instanceof ApiError && error.status === 401) setSession(null);
   }
@@ -212,13 +215,14 @@ function mergeMessages(thread: Thread, incoming: Message[], accountId: string): 
 
 function applyHistory(thread: Thread, page: HistoryPage, accountId: string, before?: number): Thread {
   const oldest = page.messages[0]?.id;
-  const cachedIds = new Set(thread.messages.map(message => message.id));
-  const overlap = thread.ready && page.messages.some(message => cachedIds.has(message.id));
+  // Live events can jump across a gap; only fetched history proves continuity.
+  const overlap = page.messages.some(message => message.id === thread.historyEnd);
   const keep = before !== undefined || overlap || oldest === undefined
     ? thread.messages : thread.messages.filter(message => message.id >= oldest);
   return {
     ...mergeMessages({ ...thread, messages: keep }, page.messages, accountId),
     ready: true, loading: false, error: '',
+    historyEnd: before === undefined ? page.messages.at(-1)?.id ?? null : thread.historyEnd,
     nextBefore: before === undefined && overlap ? thread.nextBefore : page.nextBefore,
   };
 }
