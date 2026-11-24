@@ -17,7 +17,10 @@ export function AuthScreen({ signup }: { signup: boolean }) {
     const password = String(data.get('password') ?? '');
     const dateOfBirth = String(data.get('dateOfBirth') ?? '');
     try {
-      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) throw new Error('Enter a valid email address.');
+      const isTestAlias = !signup && email.toLowerCase() === 'test';
+      if ((!isTestAlias && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) || email.length > 254) {
+        throw new Error(signup ? 'Enter a valid email address.' : 'Enter a valid email address or username.');
+      }
       if (new TextEncoder().encode(password).length > 128 || password.length < (signup ? 10 : 1)) {
         throw new Error(signup ? 'Use a password of at least 10 characters and at most 128 bytes.' : 'Enter your password.');
       }
@@ -37,7 +40,10 @@ export function AuthScreen({ signup }: { signup: boolean }) {
     <h1 id="auth-heading">{signup ? 'A quieter way to meet.' : 'Welcome back.'}</h1>
     <p className="muted">{signup ? 'Create your Quietly account.' : 'Sign in to your Quietly account.'}</p>
     <form className="form-stack" onSubmit={submit} noValidate>
-      <label>Email<input name="email" type="email" autoComplete="email" maxLength={254} required /></label>
+      <label>{signup ? 'Email' : 'Email or username'}
+        <input name="email" type={signup ? 'email' : 'text'} autoComplete={signup ? 'email' : 'username'}
+          autoCapitalize="none" spellCheck={false} maxLength={254} required />
+      </label>
       <label>Password<input name="password" type="password" autoComplete={signup ? 'new-password' : 'current-password'}
         maxLength={128} required /></label>
       {signup && <>

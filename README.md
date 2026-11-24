@@ -15,6 +15,8 @@ Open [Quietly](http://127.0.0.1:4445). The web server proxies API requests and W
 
 Create an account and complete your profile to browse. Quietly seeds 108 fictional demo profiles, including 50 additional men and 50 additional women with broad preferences for discovery testing. Each demo has its own bundled AI-generated portrait, displays a Demo tag, and matches automatically when liked. Their chat saves your messages but never replies. To test mutual likes and live replies, register two compatible accounts in separate browser profiles or an incognito window.
 
+For local testing with disposable data, set `QUIETLY_TEST_ACCOUNT=true` before starting the API. Sign in with username `test` and password `test` to go straight to Discover. The seeded profile and its activity persist across restarts.
+
 ```sh
 npm run typecheck
 npm test
@@ -32,6 +34,7 @@ Integration and browser tests start loopback servers with disposable SQLite and 
 | `QUIETLY_DATA_DIR` | Repository-root `.quietly/`. Holds `quietly.sqlite`, SQLite WAL sidecars if present, and `uploads/`. Use an absolute path to place data elsewhere. |
 | `QUIETLY_ORIGINS` | Comma-separated exact origins. Defaults to both `http://localhost` and `http://127.0.0.1` on the API port and port 4445. The frontend dev proxy should forward `/api` and the WebSocket upgrade on `/socket.io`. |
 | `QUIETLY_SECURE_COOKIES` | Set to `true` only when accessing the API over HTTPS. The local HTTP default is `false`. |
+| `QUIETLY_TEST_ACCOUNT` | Defaults to `false`. Set to `true` to enable the reusable test account on a disposable local instance. When disabled, its sign-in and existing sessions are rejected. |
 
 The backend uses one local process per data directory. SQLite opens schema version 1 and seeds demos on startup. Existing seed rows keep their data, with the earlier shared demo portrait URLs upgraded to individual portraits. Reports can be reviewed locally with a SQLite client, for example:
 
@@ -53,7 +56,7 @@ Except health, register, login and logout, all routes require a session. Error b
 | --- | --- | --- |
 | `GET /health` | — | 200 `{ status: "ok" }` |
 | `POST /auth/register` | `{ email, password, dateOfBirth, isIntrovert: true }` | 201 `Account` and session cookie. 409 for duplicate email. |
-| `POST /auth/login` | `{ email, password }` | 200 `Account` and session cookie. 401 for invalid credentials. |
+| `POST /auth/login` | `{ email, password }`. The opt-in test account accepts `test` in the `email` field. | 200 `Account` and session cookie. 401 for invalid credentials. |
 | `GET /auth/me` | — | 200 `Account` |
 | `POST /auth/logout` | — | 204, clears the cookie and disconnects sockets on that session. |
 | `GET /profile` | — | 200 `{ profile: OwnProfile \| null }`. Profile is null until the first complete save. |

@@ -13,14 +13,14 @@ const origin = 'http://localhost:5173';
 const password = 'synthetic-passphrase';
 let serial = 0;
 
-async function fixture(t) {
+async function fixture(t, configOverrides = {}) {
   const dataDir = await mkdtemp(join(tmpdir(), 'quietly-test-'));
   const config = { dataDir, origins: [origin], secureCookies: false };
   let app;
   let url;
-  async function restart() {
+  async function restart(overrides = {}) {
     await app?.close();
-    app = await createApp(config);
+    app = await createApp({ ...config, ...configOverrides, ...overrides });
     await app.listen(0, '127.0.0.1');
     url = await app.getUrl();
   }
@@ -120,6 +120,61 @@ test('auth rate limits repeated login attempts', async t => {
   const responses = [];
   for (let attempt = 0; attempt < 11; attempt++) responses.push((await login()).status);
   assert.deepEqual(responses, [...Array(10).fill(401), 429]);
+});
+
+test('the optional test login uses a persistent, complete account and stops working when disabled', async t => {
+  const api = await fixture(t, { testAccount: true });
+  const login = (email, password) => api.request('/auth/login', { method: 'POST', body: { email, password } });
+  assert.equal((await login('test', 'wrong')).status, 401);
+  const signedIn = await login(' TEST ', 'test');
+  assert.equal(signedIn.status, 200, JSON.stringify(signedIn.body));
+  const { id } = signedIn.body;
+  assert.equal(signedIn.body.profileComplete, true);
+  const cookie = signedIn.setCookie.split(';')[0];
+  const ownProfile = (await api.request('/profile', { cookie })).body.profile;
+  assert.equal(ownProfile.isDemo, false);
+  assert.deepEqual(ownProfile.preferredGenders, ['woman', 'man', 'nonbinary', 'other']);
+  assert.deepEqual([ownProfile.minAge, ownProfile.maxAge], [18, 100]);
+
+  const storedHash = () => api.database.get('SELECT password_hash AS hash FROM users WHERE id = ?', id).hash;
+  const originalHash = storedHash();
+  const [salt, hash] = originalHash.split(':');
+  assert.match(salt, /^[0-9a-f]{32}$/);
+  assert.equal(scryptSync('test', Buffer.from(salt, 'hex'), 64).toString('hex'), hash);
+  assert.equal((await api.request('/profile', { method: 'PATCH', cookie, body: { name: 'Renamed' } })).status, 200);
+  const liked = await api.request('/likes/demo-fern-fable', { method: 'POST', cookie });
+  assert.equal(liked.status, 200);
+  assert.ok(liked.body.match);
+
+  await api.restart();
+  assert.equal((await login('test', 'test')).body.id, id);
+  assert.equal((await api.request('/profile', { cookie })).body.profile.name, 'Renamed');
+  assert.equal((await api.request('/matches', { cookie })).body.matches[0].id, liked.body.match.id);
+  assert.equal(storedHash(), originalHash);
+
+  await api.restart({ testAccount: false });
+  assert.equal((await login('test', 'test')).status, 401);
+  assert.equal((await login(signedIn.body.email, 'test')).status, 401);
+  assert.equal((await api.request('/auth/me', { cookie })).status, 401);
+  assert.equal((await api.request('/profile', { cookie })).status, 401);
+});
+
+test('test seeding preserves an ordinary account using the test seed email', async t => {
+  const api = await fixture(t);
+  assert.equal(api.database.get('SELECT COUNT(*) AS count FROM users WHERE is_demo = 0').count, 0);
+  const credentials = { email: 'test@quietly.test', dateOfBirth: '1997-04-05', isIntrovert: true };
+  const register = overrides => api.request('/auth/register', {
+    method: 'POST', body: { ...credentials, password, ...overrides },
+  });
+  const ordinary = await register();
+  assert.equal(ordinary.status, 201);
+
+  await api.restart({ testAccount: true });
+  assert.equal((await register({ email: 'test' })).status, 400);
+  assert.equal((await register({ email: 'another@example.test', password: 'test' })).status, 400);
+  const login = email => api.request('/auth/login', { method: 'POST', body: { email, password } });
+  assert.equal((await login('test')).status, 401);
+  assert.equal((await login(credentials.email)).body.id, ordinary.body.id);
 });
 
 const completeProfile = {

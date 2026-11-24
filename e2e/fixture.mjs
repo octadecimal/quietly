@@ -9,13 +9,14 @@ import { createApp } from '../apps/api/dist/main.js';
 const root = fileURLToPath(new URL('../apps/web/', import.meta.url));
 
 export const test = base.extend({
-  origin: [async ({}, use) => {
+  testAccount: [false, { option: true, scope: 'worker' }],
+  origin: [async ({ testAccount }, use) => {
     const dataDir = await mkdtemp(join(tmpdir(), 'quietly-browser-'));
     const origins = [];
     let api;
     let web;
     try {
-      api = await createApp({ dataDir, origins, secureCookies: false });
+      api = await createApp({ dataDir, origins, secureCookies: false, testAccount });
       await api.listen(0, '127.0.0.1');
       const target = await api.getUrl();
       web = await preview({

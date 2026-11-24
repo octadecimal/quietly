@@ -5,7 +5,7 @@ import express from 'express';
 import { fileURLToPath } from 'node:url';
 import { ChatGateway } from './chat.gateway.js';
 import { Database } from './database.js';
-import { seedDemos } from './seed.js';
+import { seedDemos, seedTestAccount } from './seed.js';
 import { AppModule } from './app.module.js';
 import type { AppConfig } from './config.js';
 
@@ -34,7 +34,9 @@ export async function createApp(config: AppConfig, log = false) {
     }
     next(error);
   });
-  seedDemos(app.get(Database));
+  const db = app.get(Database);
+  seedDemos(db);
+  if (config.testAccount) await seedTestAccount(db);
   app.get(ChatGateway).attach(app.getHttpServer(), config.origins);
   await app.init();
   return app;
@@ -48,6 +50,7 @@ async function main() {
       `http://localhost:${port},http://127.0.0.1:${port},http://localhost:4445,http://127.0.0.1:4445`)
       .split(',').map(origin => origin.trim()).filter(Boolean),
     secureCookies: process.env.QUIETLY_SECURE_COOKIES === 'true',
+    testAccount: process.env.QUIETLY_TEST_ACCOUNT === 'true',
   }, true);
   app.enableShutdownHooks();
   await app.listen(port, '127.0.0.1');

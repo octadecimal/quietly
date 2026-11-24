@@ -64,12 +64,16 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-test('auth guard restores a session and resets the shell on sign-out', async () => {
+test.each([
+  [account.email, 'synthetic-password'],
+  ['test', 'test'],
+])('auth guard signs in with %s and resets the shell on sign-out', async (identifier, password) => {
   window.history.replaceState(null, '', '/#/matches');
   let signedIn = false;
-  request.mockImplementation(async path => {
+  request.mockImplementation(async (path, options) => {
     if (path === '/api/auth/me') return signedIn ? response(account) : response(null, 401);
     if (path === '/api/auth/login') {
+      expect(JSON.parse(String(options?.body))).toEqual({ email: identifier, password });
       signedIn = true;
       return response(account);
     }
@@ -86,8 +90,8 @@ test('auth guard restores a session and resets the shell on sign-out', async () 
   render(<App />);
   await screen.findByRole('heading', { name: 'Welcome back.' });
   expect(screen.queryByRole('navigation')).toBeNull();
-  await user.type(screen.getByLabelText('Email'), account.email);
-  await user.type(screen.getByLabelText('Password'), 'synthetic-password');
+  await user.type(screen.getByRole('textbox'), identifier);
+  await user.type(screen.getByLabelText('Password'), password);
   await user.click(screen.getByRole('button', { name: 'Sign in' }));
   await screen.findByRole('heading', { name: 'Find your kind of company.' });
   expect(socket.connected).toBe(true);

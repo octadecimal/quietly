@@ -1,3 +1,5 @@
+import { hashPassword } from './auth.js';
+import { TEST_ACCOUNT } from './config.js';
 import { Database } from './database.js';
 import type { Profile } from './profiles.js';
 
@@ -82,4 +84,22 @@ export function seedDemos(db: Database) {
       `, 'demo-' + slug, dob, JSON.stringify(profile), photo, previousPhoto);
     }
   });
+}
+
+export async function seedTestAccount(db: Database) {
+  const { id, email } = TEST_ACCOUNT;
+  if (db.get('SELECT 1 FROM users WHERE id = ? OR email = ?', id, email)) return;
+
+  const profile: Profile = {
+    name: 'Test Account', city: 'Paper Harbor', gender: 'man',
+    preferredGenders: ['woman', 'man', 'nonbinary', 'other'], minAge: 18, maxAge: 100,
+    interests: ['Books', 'Walking', 'Tea'],
+    bio: 'Fictional account for local testing.',
+    idealWeekend: 'A walk and a good book.',
+    relationshipIntent: 'Getting to know someone at an easy pace',
+  };
+  db.run(`
+    INSERT INTO users (id, email, password_hash, date_of_birth, profile) VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT DO NOTHING
+  `, id, email, await hashPassword('test'), '1995-04-05', JSON.stringify(profile));
 }
