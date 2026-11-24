@@ -1,10 +1,39 @@
-import { useState, type FormEvent } from 'react';
+import { useState, type FormEvent, type ReactNode } from 'react';
 import { api, errorText, type Profile } from './api';
+import { personPath, RouteLink } from './navigation';
 import { Dialog, ErrorNotice, Portrait } from './ui';
 
-export function PersonDialog({ person, close, onBlock, like }: {
-  person: Profile; close: () => void; onBlock: () => void;
+export function PersonDialog({ person, conversationId, close, onBlock, like }: {
+  person: Profile; conversationId?: string; close: () => void; onBlock: () => void;
   like?: { run: () => void; busy: boolean; error: string };
+}) {
+  return <Dialog title={`${person.name}, ${person.age}`} close={close}>
+    <div className="person-portrait"><Portrait profile={person} /></div>
+    <PersonDetails person={person} />
+    <ErrorNotice message={like?.error ?? ''} />
+    <PersonActions person={person} onBlock={onBlock} disabled={like?.busy}>
+      <RouteLink className="button secondary" href={personPath(person.id, conversationId)}>Open full profile</RouteLink>
+      {like && <button type="button" className="button primary" disabled={like.busy}
+        aria-label={'Like ' + person.name} onClick={like.run}>♡ Like</button>}
+    </PersonActions>
+  </Dialog>;
+}
+
+export function PersonDetails({ person }: { person: Profile }) {
+  return <>
+    <p className="muted">{person.city}</p>
+    <dl className="person-prompts">
+      {person.relationshipIntent && <div><dt>Relationship intent</dt><dd>{person.relationshipIntent}</dd></div>}
+      {person.bio && <div><dt>A little about me</dt><dd>{person.bio}</dd></div>}
+      {person.idealWeekend && <div><dt>My ideal weekend</dt><dd>{person.idealWeekend}</dd></div>}
+      {!!person.interests.length && <div><dt>A few favorite things</dt><dd className="chips">{person.interests.map((interest, index) =>
+        <span key={index}>{interest}</span>)}</dd></div>}
+    </dl>
+  </>;
+}
+
+export function PersonActions({ person, onBlock, disabled, modal, children }: {
+  person: Profile; onBlock: () => void; disabled?: boolean; modal?: boolean; children: ReactNode;
 }) {
   const [action, setAction] = useState<'report' | 'block' | null>(null);
   const [busy, setBusy] = useState(false);
@@ -40,35 +69,29 @@ export function PersonDialog({ person, close, onBlock, like }: {
     }
   }
 
-  return <Dialog title={`${person.name}, ${person.age}`} close={close}>
-    <div className="person-summary">
-      <Portrait profile={person} />
-      <p className="muted">{person.city}</p>
+  const form = action && <form className="form-stack person-action" onSubmit={submit} noValidate>
+    {action === 'report'
+      ? <label>Reason<textarea name="reason" rows={3} maxLength={500} required autoFocus={!modal} /></label>
+      : <p>Blocking hides both profiles from each other and closes any conversation.</p>}
+    <ErrorNotice message={error} />
+    <div className="dialog-actions">
+      <button type="button" className="button secondary" disabled={busy}
+        autoFocus={!modal && action === 'block'} onClick={() => choose(null)}>Cancel</button>
+      <button className={'button ' + (action === 'block' ? 'danger' : 'primary')} disabled={busy}>
+        {action === 'block' ? 'Block ' + person.name : 'Submit report'}
+      </button>
     </div>
-    <dl className="person-prompts">
-      {person.bio && <div><dt>About me</dt><dd>{person.bio}</dd></div>}
-      {person.idealWeekend && <div><dt>Ideal weekend</dt><dd>{person.idealWeekend}</dd></div>}
-      {!!person.interests.length && <div><dt>Interests</dt><dd className="chips">{person.interests.map((interest, index) =>
-        <span key={index}>{interest}</span>)}</dd></div>}
-      {person.relationshipIntent && <div><dt>Relationship intent</dt><dd>{person.relationshipIntent}</dd></div>}
-    </dl>
+  </form>;
+
+  return <>
     {reported && <p role="status" className="notice">Report submitted.</p>}
-    <ErrorNotice message={error || like?.error || ''} />
-    {action ? <form className="form-stack person-action" onSubmit={submit} noValidate>
-      {action === 'report'
-        ? <label>Reason<textarea name="reason" rows={3} maxLength={500} required /></label>
-        : <p>Blocking hides both profiles from each other and closes any conversation.</p>}
-      <div className="dialog-actions">
-        <button type="button" className="button secondary" disabled={busy} onClick={() => choose(null)}>Cancel</button>
-        <button className={'button ' + (action === 'block' ? 'danger' : 'primary')} disabled={busy}>
-          {action === 'block' ? 'Block ' + person.name : 'Submit report'}
-        </button>
-      </div>
-    </form> : <div className="dialog-actions">
-      <button type="button" className="button secondary" disabled={like?.busy} onClick={() => choose('report')}>Report</button>
-      <button type="button" className="button danger-outline" disabled={like?.busy} onClick={() => choose('block')}>Block</button>
-      {like && <button type="button" className="button primary" disabled={like.busy}
-        aria-label={'Like ' + person.name} onClick={like.run}>♡ Like</button>}
+    {(!action || modal) && <div className="dialog-actions">
+      {children}
+      <button type="button" className="button secondary" disabled={busy || disabled} onClick={() => choose('report')}>Report</button>
+      <button type="button" className="button danger-outline" disabled={busy || disabled} onClick={() => choose('block')}>Block</button>
     </div>}
-  </Dialog>;
+    {action && (modal
+      ? <Dialog title={`${action === 'report' ? 'Report' : 'Block'} ${person.name}?`} close={() => choose(null)}>{form}</Dialog>
+      : form)}
+  </>;
 }

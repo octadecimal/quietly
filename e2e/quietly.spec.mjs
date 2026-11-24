@@ -20,9 +20,10 @@ async function signUp(page, origin, name, gender, preferences) {
   await page.getByLabel('City').fill('Paper Harbor');
   await page.getByLabel('Gender', { exact: true }).selectOption(gender);
   for (const label of preferences) await page.getByRole('checkbox', { name: label, exact: true }).check();
-  await page.getByText('Optional prompts', { exact: true }).click();
+  await page.getByLabel('Bio').fill('I enjoy quiet mornings.');
   await page.getByLabel('Ideal weekend').fill('Read a book by the window.');
   await page.getByLabel('Interests').fill('Books, Walking, Tea');
+  await page.getByLabel('Relationship intent').fill('Something long-term');
   await page.getByRole('button', { name: 'Save and discover' }).click();
   await expect(page.getByRole('heading', { name: 'Find your kind of company.' })).toBeVisible();
 }
@@ -62,7 +63,17 @@ test('two accounts match, send live, recover missed chat and unread, and lose ac
     await signUp(bob, origin, 'Bob Pebble', 'man', ['Woman']);
     // Alice opened Discover before Bob completed his profile.
     await alice.reload();
+    await alice.getByRole('link', { name: 'View profile for Bob Pebble' }).click();
+    await expect(alice.getByRole('heading', { name: /^Bob Pebble,/ })).toBeVisible();
+    for (const text of ['Paper Harbor', 'Something long-term', 'A little about me', 'I enjoy quiet mornings.',
+      'My ideal weekend', 'Read a book by the window.', 'A few favorite things', 'Books']) {
+      await expect(alice.getByText(text, { exact: true })).toBeVisible();
+    }
     await like(alice, 'Bob Pebble');
+    await expect(alice.getByText('You liked Bob Pebble.')).toBeVisible();
+    await alice.reload();
+    await expect(alice.getByText('You liked Bob Pebble.')).toBeVisible();
+    await expect(alice.getByRole('button', { name: 'Like Bob Pebble' })).toHaveCount(0);
     await alice.getByRole('link', { name: 'Matches', exact: true }).click();
     await expect(alice.getByText('No matches yet.')).toBeVisible();
     await like(bob, 'Alice Paper');
@@ -97,10 +108,24 @@ test('two accounts match, send live, recover missed chat and unread, and lose ac
     const matchId = new URL(alice.url()).hash.split('/').at(-1);
     await alice.getByRole('button', { name: 'View profile', exact: true }).click();
     await alice.getByRole('dialog').getByRole('button', { name: 'Report', exact: true }).click();
+    await expect(alice.getByLabel('Reason')).toBeFocused();
     await alice.getByLabel('Reason').fill('Synthetic report for browser testing.');
     await alice.getByRole('button', { name: 'Submit report' }).click();
     await expect(alice.getByText('Report submitted.')).toBeVisible();
-    await alice.getByRole('dialog').getByRole('button', { name: 'Block', exact: true }).click();
+    await alice.getByRole('dialog').getByRole('link', { name: 'Open full profile' }).click();
+    await expect(alice.getByRole('heading', { name: /^Bob Pebble,/ })).toBeVisible();
+    const profileUrl = alice.url();
+    await alice.reload();
+    await expect(alice.getByRole('button', { name: 'Like Bob Pebble' })).toHaveCount(0);
+    await alice.getByRole('link', { name: 'Back to conversation' }).click();
+    await expect(alice.getByRole('log').getByText('Hello from Alice')).toBeVisible();
+    await alice.goBack();
+    await expect(alice.getByRole('link', { name: 'Open conversation' })).toBeVisible();
+    await alice.getByRole('button', { name: 'Report', exact: true }).click();
+    await alice.getByLabel('Reason').fill('Synthetic report from the full profile.');
+    await alice.getByRole('button', { name: 'Submit report' }).click();
+    await expect(alice.getByText('Report submitted.')).toBeVisible();
+    await alice.getByRole('button', { name: 'Block', exact: true }).click();
     await alice.getByRole('button', { name: 'Block Bob Pebble', exact: true }).click();
 
     for (const page of [alice, bob]) {
@@ -108,6 +133,9 @@ test('two accounts match, send live, recover missed chat and unread, and lose ac
       await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toHaveCount(0);
       expect((await page.request.get(origin + '/api/matches/' + matchId + '/messages')).status()).toBe(404);
     }
+    await alice.goto(profileUrl);
+    await expect(alice.getByRole('alert')).toContainText('Profile not found');
+    await expect(alice.getByRole('heading', { name: /^Bob Pebble,/ })).toHaveCount(0);
     expect(failures).toEqual([]);
   } finally {
     await firstContext.close();
@@ -136,19 +164,48 @@ test('compact discovery uses four and two columns with demo portraits, mobile ch
   expect(allAssets).toEqual(portraits.map(() => true));
   await expect(grid.getByText('Demo profile').first()).toBeVisible();
 
-  await page.setViewportSize({ width: 375, height: 800 });
-  await expect.poll(columns).toBe(2);
-  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(375);
   const demo = grid.getByRole('article', { name: /^Milo,/ });
-  const view = demo.getByRole('button', { name: 'View profile for Milo Murmur' });
+  await page.route('**/api/discovery/*', route => route.abort(), { times: 1 });
+  await demo.getByRole('link', { name: 'View profile for Milo Murmur' }).click();
+  await expect(page).toHaveURL(/#\/people\/[\w-]+$/);
+  await expect(page.getByRole('alert')).toContainText('Unable to reach Quietly.');
+  await page.getByRole('button', { name: 'Try again' }).click();
+  const heading = page.getByRole('heading', { name: /^Milo Murmur,/ });
+  const fullPhoto = page.locator('main img');
+  await expect(heading).toBeVisible();
+  await expect(fullPhoto).toHaveCSS('object-fit', 'contain');
+  expect((await fullPhoto.boundingBox()).x + (await fullPhoto.boundingBox()).width)
+    .toBeLessThan((await heading.boundingBox()).x);
+  await page.reload();
+  await expect(heading).toBeVisible();
+  await page.goBack();
+  await expect(grid).toBeVisible();
+
+  await page.setViewportSize({ width: 320, height: 800 });
+  await expect.poll(columns).toBe(2);
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+  const view = demo.getByRole('button', { name: 'Quick view for Milo Murmur' });
   await view.click();
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByRole('heading', { name: /^Milo Murmur/ })).toBeVisible();
-  await expect(dialog.getByText('Ideal weekend', { exact: true })).toBeVisible();
+  await expect(dialog.getByText('My ideal weekend', { exact: true })).toBeVisible();
+  await expect(dialog.locator('img')).toHaveCSS('object-fit', 'contain');
+  await expect.poll(() => dialog.evaluate(element => element.scrollWidth - element.clientWidth)).toBe(0);
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
   await expect(view).toBeFocused();
 
+  await view.click();
+  await dialog.getByRole('link', { name: 'Open full profile' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(heading).toBeVisible();
+  await expect(fullPhoto).toBeVisible();
+  const mobilePhoto = await fullPhoto.boundingBox();
+  expect(mobilePhoto.y + mobilePhoto.height).toBeLessThan((await heading.boundingBox()).y);
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+  await page.getByRole('link', { name: 'Back to Discover' }).click();
+  await expect(grid).toBeVisible();
+  await demo.getByRole('link', { name: 'View profile for Milo Murmur' }).click();
   await like(page, 'Milo Murmur');
   await expect(page.getByText('This is a fictional demo. Messages are saved for testing. Nobody replies.')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Milo Murmur', exact: true })).toBeVisible();
@@ -168,11 +225,21 @@ test('compact discovery uses four and two columns with demo portraits, mobile ch
   expect((await page.request.get(origin + '/api/matches/' + matchId + '/messages')).status()).toBe(404);
   await page.getByRole('link', { name: 'Discover' }).click();
   await expect(page.getByRole('button', { name: 'Like Milo Murmur' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Quick view for Fern Fable' }).click();
+  await dialog.getByRole('button', { name: 'Block', exact: true }).click();
+  await expect(dialog.getByRole('button', { name: 'Cancel', exact: true })).toBeFocused();
+  await dialog.getByRole('button', { name: 'Block Fern Fable' }).click();
+  await expect(page.getByText('Fern Fable was blocked.')).toBeVisible();
+  await expect(page.getByRole('link', { name: 'View profile for Fern Fable' })).toHaveCount(0);
 });
 
 test('profile editing uploads and removes an image, and account deletion asks for confirmation', async ({ page, origin }) => {
   await signUp(page, origin, 'Sky Notebook', 'woman', ['Man']);
   await page.getByRole('link', { name: 'You' }).click();
+  await expect(page.getByLabel('Ideal weekend')).toHaveValue('Read a book by the window.');
+  await expect(page.getByLabel('Ideal weekend')).toBeVisible();
+  await expect(page.getByLabel('Interests')).toBeVisible();
+  await expect(page.getByLabel('Relationship intent')).toBeVisible();
   await page.getByLabel('City').fill('Ink Harbor');
   await page.getByRole('button', { name: 'Save profile' }).click();
   await expect(page.getByText('Profile saved.')).toBeVisible();

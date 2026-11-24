@@ -132,7 +132,7 @@ function Thread({ match, accountId, connection, thread }: {
         onChange={event => setDraft(event.target.value)} />
       <button className="button primary" disabled={connection !== 'online' || !!thread.pending || !draft.trim()}>Send</button>
     </form>
-    {open === 'profile' && <PersonDialog person={other} close={() => setOpen(null)} onBlock={closed} />}
+    {open === 'profile' && <PersonDialog person={other} conversationId={id} close={() => setOpen(null)} onBlock={closed} />}
     {open === 'unmatch' && <ConfirmDialog title={`Unmatch ${other.name}?`} detail="This closes the conversation for both of you."
       confirmLabel={'Unmatch ' + other.name} cancelLabel="Keep match" close={() => setOpen(null)} confirm={async () => {
         await api.unmatch(id);
