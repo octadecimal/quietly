@@ -440,23 +440,47 @@ test('216 labeled demos seed idempotently with distinct bundled portraits and br
     const last = await api.request('/discovery?limit=100&cursor=' + encodeURIComponent(first.body.nextCursor), { cookie });
     assert.equal(last.status, 200);
     assert.equal(last.body.nextCursor, null);
-    const candidates = [...first.body.profiles, ...last.body.profiles]
-      .filter(person => person.isDemo && !originalIds.has(person.id));
+    const people = [...first.body.profiles, ...last.body.profiles];
+    const candidates = people.filter(person => person.isDemo && !originalIds.has(person.id));
     assert.equal(new Set(candidates.map(person => person.id)).size, 104);
     assert.ok(candidates.every(person => person.gender === gender));
-    return candidates;
+    return people;
   }
 
-  const demo = (await allDemos(woman.cookie, 'man')).find(person => person.id === 'demo-seeded-adrian-aster');
-  await allDemos(man.cookie, 'woman');
+  const men = await allDemos(woman.cookie, 'man');
+  const women = await allDemos(man.cookie, 'woman');
+  const demo = men.find(person => person.id === 'demo-seeded-adrian-aster');
   assert.ok(demo);
   assert.deepEqual((await matches(api, woman.cookie)).body, { matches: [] });
   assert.equal((await api.request('/auth/login', { method: 'POST',
     body: { email: demo.id + '@example.test', password } })).status, 401);
-  const matched = await like(api, woman.cookie, demo.id);
+  const pending = await like(api, woman.cookie, demo.id);
+  assert.equal(pending.status, 200);
+  assert.deepEqual(pending.body, { match: null });
+  assert.deepEqual((await like(api, woman.cookie, demo.id)).body, { match: null });
+  const likesBetween = () => api.database.all(`SELECT actor_id, target_id FROM likes
+    WHERE (actor_id = ? AND target_id = ?) OR (actor_id = ? AND target_id = ?)`,
+    woman.id, demo.id, demo.id, woman.id).map(row => [row.actor_id, row.target_id]);
+  assert.deepEqual(likesBetween(), [[woman.id, demo.id]]);
+  assert.deepEqual((await matches(api, woman.cookie)).body, { matches: [] });
+  const detail = () => api.request('/discovery/' + demo.id, { cookie: woman.cookie });
+  assert.deepEqual((await detail()).body, { profile: demo, liked: true });
+  assert.equal((await browse(api, woman.cookie)).body.profiles.some(person => person.id === demo.id), false);
+  for (const person of [...men, ...women].filter(person => person.isDemo)) {
+    assert.equal(person.autoMatches, originalIds.has(person.id), person.id);
+  }
+
+  const matched = await like(api, woman.cookie, 'demo-milo-murmur');
   assert.equal(matched.status, 200);
   assert.equal(matched.body.match.isDemo, true);
-  assert.equal(matched.body.match.other.isDemo, true);
+  assert.equal(matched.body.match.other.autoMatches, true);
+
+  const legacyDemo = 'demo-seeded-ada-alden';
+  const legacyMatch = 'f47d51ff-6c80-47c2-b596-4c9db07d2fb9';
+  api.database.run('INSERT INTO likes (actor_id, target_id) VALUES (?, ?), (?, ?)',
+    man.id, legacyDemo, legacyDemo, man.id);
+  api.database.run('INSERT INTO matches (id, low_id, high_id, created_at) VALUES (?, ?, ?, ?)',
+    legacyMatch, ...[man.id, legacyDemo].sort(), '2026-01-01T00:00:00.000Z');
 
   api.database.run("UPDATE users SET profile = json_set(profile, '$.city', 'Operator edit') WHERE id IN (?, ?)",
     demo.id, 'demo-milo-murmur');
@@ -468,6 +492,11 @@ test('216 labeled demos seed idempotently with distinct bundled portraits and br
   assert.equal(stored.length, 1);
   assert.equal(stored[0].id, matched.body.match.id);
   assert.equal(stored[0].other.city, 'Operator edit');
+  assert.deepEqual(likesBetween(), [[woman.id, demo.id]]);
+  assert.equal((await detail()).body.liked, true);
+  assert.equal((await detail()).body.profile.city, 'Operator edit');
+  assert.deepEqual((await matches(api, man.cookie)).body.matches.map(match => match.id), [legacyMatch]);
+  assert.equal((await like(api, man.cookie, legacyDemo)).body.match.id, legacyMatch);
 });
 
 test('startup replaces shared demo portraits and preserves operator edits', async t => {
@@ -678,7 +707,7 @@ test('demo match chat persists a message without a reply', async t => {
   const api = await fixture(t);
   const user = await api.register();
   await profile(api, user);
-  const demo = (await browse(api, user.cookie)).body.profiles.find(person => person.isDemo);
+  const demo = (await browse(api, user.cookie)).body.profiles.find(person => person.id === 'demo-milo-murmur');
   const match = (await like(api, user.cookie, demo.id)).body.match;
   const socket = await connect(t, api, user.cookie);
   const sent = await sendChat(socket, match.id, 'to-demo', 'Hello, demo');

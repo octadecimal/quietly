@@ -98,7 +98,9 @@ export function DiscoverScreen({ state }: { state: ReturnType<typeof useQuietly>
         </article>;
       })}
     </section>}
-    {visible.some(person => person.isDemo) && <p className="demo-note">Profiles tagged “Demo profile” are fictional and automatically match for testing.</p>}
+    {visible.some(person => person.isDemo) && <p className="demo-note">
+      Demo profiles are fictional. Some auto-match for testing, and others leave your like pending.
+    </p>}
     <div ref={bottom} className="demo-note">
       {error && <ErrorNotice message={error.message} retry={() => void loadDiscovery(error.refresh)} />}
       {!error && (loading || cursor === undefined

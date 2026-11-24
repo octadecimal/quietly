@@ -10,6 +10,7 @@ import sharp from 'sharp';
 import { Auth, SessionGuard, type SignedInRequest } from './auth.js';
 import { CONFIG, type AppConfig } from './config.js';
 import { Database } from './database.js';
+import { demoAutoMatches } from './seed.js';
 import { ageOn, fields, integer, RateLimit, text } from './validation.js';
 
 const genders = ['woman', 'man', 'nonbinary', 'other'] as const;
@@ -52,7 +53,7 @@ export function publicProfile(row: PersonRow) {
   const profile = toProfile(row);
   if (!profile) return null;
   const { preferredGenders, minAge, maxAge, ...visible } = profile;
-  return visible;
+  return row.is_demo ? { ...visible, autoMatches: demoAutoMatches(row) } : visible;
 }
 
 const peopleColumns = 'p.id, p.date_of_birth, p.is_demo, p.profile, p.photo';

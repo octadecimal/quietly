@@ -202,6 +202,7 @@ test('compact discovery uses four and two columns with demo portraits, mobile ch
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByRole('heading', { name: /^Milo Murmur/ })).toBeVisible();
   await expect(dialog.getByText('My ideal weekend', { exact: true })).toBeVisible();
+  await expect(dialog.getByText('Auto-matches for testing')).toBeVisible();
   await expect(dialog.locator('img')).toHaveCSS('object-fit', 'contain');
   await expect.poll(() => dialog.evaluate(element => element.scrollWidth - element.clientWidth)).toBe(0);
   await page.keyboard.press('Escape');
@@ -298,11 +299,9 @@ test('optimistic likes are individually pending, roll back in order, and cannot 
   await signUp(page, origin, 'Like Wren', 'woman', ['Man']);
   const cards = page.getByRole('region', { name: 'Discover profiles' }).getByRole('article');
   await expect(cards.first()).toBeVisible();
-  const buttons = cards.getByRole('button', { name: /^Like / });
-  const names = await buttons.evaluateAll(items => items.map(button => button.getAttribute('aria-label')));
-  const first = cards.getByRole('button', { name: names[0], exact: true });
-  const second = cards.getByRole('button', { name: names[1], exact: true });
-  const retryFirst = cards.getByRole('button', { name: 'Retry like ' + names[0].slice(5), exact: true });
+  const first = cards.getByRole('button', { name: 'Like Milo Murmur', exact: true });
+  const second = cards.getByRole('button', { name: 'Like Otto Orbit', exact: true });
+  const retryFirst = cards.getByRole('button', { name: 'Retry like Milo Murmur', exact: true });
   const release = Promise.withResolvers();
   const matched = Promise.withResolvers();
   let requests = 0;
@@ -312,25 +311,26 @@ test('optimistic likes are individually pending, roll back in order, and cannot 
       await route.fulfill({ status: 503 });
     } else {
       const response = await route.fetch();
+      expect((await response.json()).match.other.name).toBe('Otto Orbit');
       await matched.promise;
       await route.fulfill({ response });
     }
   });
   await first.evaluate(button => { button.click(); button.click(); });
   await expect(first).toHaveCount(0);
-  await expect(page.getByText('Liking ' + names[0].slice(5) + '…')).toBeVisible();
+  await expect(page.getByText('Liking Milo Murmur…')).toBeVisible();
   await second.click();
   await expect(second).toHaveCount(0);
   await expect.poll(() => requests).toBe(2);
   release.resolve();
-  await expect(page.getByRole('alert')).toContainText(names[0].slice(5));
-  await expect(cards.first().getByRole('button', { name: /^Retry like / })).toHaveAccessibleName('Retry like ' + names[0].slice(5));
+  await expect(page.getByRole('alert')).toContainText('Milo Murmur');
+  await expect(cards.first().getByRole('button', { name: /^Retry like / })).toHaveAccessibleName('Retry like Milo Murmur');
   await page.getByRole('link', { name: 'You', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Your profile' })).toBeVisible();
   await page.getByRole('link', { name: 'Discover', exact: true }).click();
   await expect(retryFirst).toBeEnabled();
   matched.resolve();
-  await expect(page.getByText('You liked ' + names[1].slice(5) + '.')).toBeVisible();
+  await expect(page.getByText('You liked Otto Orbit.')).toBeVisible();
   await expect(page).toHaveURL(/#\/discover$/);
   await expect(second).toHaveCount(0);
   expect(requests).toBe(2);
@@ -427,7 +427,7 @@ test('a discovery page captured before a like and a block does not bring either 
     await expect(page.getByRole('heading', { name: new RegExp('^' + person.name + ',') })).toBeVisible();
     if (person === liked) {
       await like(page, person.name);
-      await expect(page.getByRole('heading', { name: liked.name, exact: true })).toBeVisible();
+      await expect(page.getByText('You liked ' + liked.name + '.')).toBeVisible();
     } else {
       await page.getByRole('button', { name: 'Block', exact: true }).click();
       await page.getByRole('dialog').getByRole('button', { name: 'Block ' + blocked.name, exact: true }).click();

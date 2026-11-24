@@ -20,6 +20,7 @@ export interface Profile {
   relationshipIntent: string;
   photoUrl: string | null;
   isDemo: boolean;
+  autoMatches?: boolean;
 }
 export interface OwnProfile extends Profile {
   preferredGenders: Gender[];

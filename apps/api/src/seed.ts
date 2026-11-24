@@ -1,7 +1,7 @@
 import { hashPassword } from './auth.js';
 import { TEST_ACCOUNT } from './config.js';
 import { Database } from './database.js';
-import type { Profile } from './profiles.js';
+import type { PersonRow, Profile } from './profiles.js';
 
 const demos = [
   ['fern-fable', 'Fern Fable', '1994-04-18', 'woman', ['woman', 'man', 'nonbinary'], 23, 60,
@@ -21,6 +21,12 @@ const demos = [
   ['lark-lantern', 'Lark Lantern', '1982-01-28', 'woman', ['woman', 'nonbinary', 'other'], 30, 72,
     'Clover Crossing', ['Sketching', 'History', 'Hiking'], 'Taking a sketchbook to a trail before the crowds arrive.'],
 ] as const;
+
+const autoMatchDemoIds = new Set(demos.map(([slug]) => 'demo-' + slug));
+
+export function demoAutoMatches(person: Pick<PersonRow, 'id' | 'is_demo'>) {
+  return person.is_demo === 1 && autoMatchDemoIds.has(person.id);
+}
 
 const demoGroups = [
   {

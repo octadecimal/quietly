@@ -6,6 +6,7 @@ import { EventEmitter } from 'node:events';
 import { SessionGuard, type SignedInRequest } from './auth.js';
 import { Database } from './database.js';
 import { Profiles, publicProfile } from './profiles.js';
+import { demoAutoMatches } from './seed.js';
 import { fields, integer, RateLimit } from './validation.js';
 
 interface MatchRow {
@@ -55,7 +56,7 @@ export class Matching {
       const existing = this.findPair(actor, target);
       if (existing) return { match: this.format(existing, actor), created: false };
       this.insertLike(actor, target);
-      if (candidate.is_demo) this.insertLike(target, actor);
+      if (demoAutoMatches(candidate)) this.insertLike(target, actor);
       const reciprocal = this.db.get('SELECT 1 FROM likes WHERE actor_id = ? AND target_id = ?', target, actor);
       if (!reciprocal) return { match: null, created: false };
 

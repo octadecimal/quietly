@@ -32,6 +32,9 @@ export function LikeAction({ person, action, run }: {
 export function PersonDetails({ person }: { person: Profile }) {
   return <>
     <p className="muted">{person.city}</p>
+    {person.isDemo && person.autoMatches !== undefined && <p className="muted">
+      {person.autoMatches ? 'Auto-matches for testing' : 'Likes stay pending for testing'}
+    </p>}
     <dl className="person-prompts">
       {person.relationshipIntent && <div><dt>Relationship intent</dt><dd>{person.relationshipIntent}</dd></div>}
       {person.bio && <div><dt>A little about me</dt><dd>{person.bio}</dd></div>}
