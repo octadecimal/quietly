@@ -15,7 +15,10 @@ const config: CapacitorConfig = {
   loggingBehavior: 'none',
   server: { hostname: 'localhost', androidScheme: release ? 'https' : 'http' },
   android: { webContentsDebuggingEnabled: !release },
-  plugins: { QuietlySession: { apiOrigin: api.origin } },
+  plugins: {
+    QuietlySession: { apiOrigin: api.origin },
+    SystemBars: { style: 'LIGHT' },
+  },
 };
 
 export default config;
