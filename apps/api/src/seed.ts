@@ -20,9 +20,57 @@ const demos = [
     'Clover Crossing', ['Sketching', 'History', 'Hiking'], 'Taking a sketchbook to a trail before the crowds arrive.'],
 ] as const;
 
+const demoGroups = [
+  {
+    gender: 'man',
+    photoSlugs: ['milo-murmur', 'otto-orbit'],
+    names: [
+      'Adrian Aster', 'Benji Bell', 'Caleb Brook', 'Dante Cedar', 'Eli Clover',
+      'Felix Dale', 'Gabe Drift', 'Hugo Elm', 'Isaac Finch', 'Jasper Gale',
+      'Kai Glen', 'Leo Harbor', 'Mateo Hawthorn', 'Nico Heath', 'Owen Ives',
+      'Perry Lake', 'Quentin Lane', 'Rafael Linden', 'Sam Moss', 'Theo North',
+      'Victor Oaks', 'Wes Park', 'Xavier Pine', 'Yusuf Reed', 'Zane Ridge',
+      'Amir Rivers', 'Beck Rowan', 'Callum Sage', 'Dev Shaw', 'Emil Shore',
+      'Finn Snow', 'Griffin Stone', 'Haris Vale', 'Idris Wells', 'Jonah West',
+      'Kieran Wilde', 'Luis Willows', 'Micah Wren', 'Noah Alder', 'Oscar Ash',
+      'Paolo Birch', 'Ronan Cliff', 'Soren Cove', 'Tariq Field', 'Vik Ford',
+      'Wyatt Fox', 'Yuki Frost', 'Zach Grove', 'Alden Hill', 'Bennett Holt',
+    ],
+  },
+  {
+    gender: 'woman',
+    photoSlugs: ['fern-fable', 'juniper-jot', 'lark-lantern'],
+    names: [
+      'Ada Alden', 'Bea Aster', 'Celia Bell', 'Dahlia Brook', 'Elsie Cedar',
+      'Fatima Clover', 'Gia Dale', 'Hana Drift', 'Inez Elm', 'Jade Finch',
+      'Keira Gale', 'Lena Glen', 'Maya Harbor', 'Nadia Hawthorn', 'Olive Heath',
+      'Priya Ives', 'Rhea Lake', 'Sofia Lane', 'Tessa Linden', 'Uma Moss',
+      'Vera North', 'Willa Oaks', 'Ximena Park', 'Yara Pine', 'Zoya Reed',
+      'Amara Ridge', 'Brielle Rivers', 'Camila Rowan', 'Dina Sage', 'Elena Shaw',
+      'Faye Shore', 'Greta Snow', 'Hazel Stone', 'Isla Vale', 'June Wells',
+      'Kavya West', 'Leila Wilde', 'Mira Willows', 'Nina Wren', 'Opal Alder',
+      'Pia Ash', 'Rosa Birch', 'Sana Cliff', 'Talia Cove', 'Una Field',
+      'Viola Ford', 'Wendy Fox', 'Yumi Frost', 'Zara Grove', 'Alice Hill',
+    ],
+  },
+] as const;
+
+const extraDemos = demoGroups.flatMap(({ gender, photoSlugs, names }) => names.map((name, index) => {
+  const slug = 'seeded-' + name.toLowerCase().replaceAll(' ', '-');
+  const dob = `${1977 + index % 26}-06-15`;
+  const [, , , , , , , city, interests, idealWeekend] = demos[index % demos.length];
+  const photoSlug = photoSlugs[index % photoSlugs.length];
+  // The fragment keeps stored photo values unique while browsers share the same PNG.
+  const photo = `/demo/${photoSlug}.png#${slug}`;
+  return [slug, name, dob, gender, ['woman', 'man', 'nonbinary', 'other'], 18, 120,
+    city, interests, idealWeekend, photo] as const;
+}));
+
 export function seedDemos(db: Database) {
   db.transaction(() => {
-    for (const [slug, name, dob, gender, preferences, minAge, maxAge, city, interests, idealWeekend] of demos) {
+    for (const demo of [...demos, ...extraDemos]) {
+      const [slug, name, dob, gender, preferences, minAge, maxAge, city, interests, idealWeekend,
+        photo = '/demo/' + slug + '.png'] = demo;
       const profile: Profile = {
         name, city, gender, preferredGenders: [...preferences], minAge, maxAge,
         interests: [...interests], idealWeekend,
@@ -32,7 +80,7 @@ export function seedDemos(db: Database) {
       db.run(`
         INSERT INTO users (id, date_of_birth, is_demo, profile, photo) VALUES (?, ?, 1, ?, ?)
         ON CONFLICT(id) DO NOTHING
-      `, 'demo-' + slug, dob, JSON.stringify(profile), '/demo/' + slug + '.png');
+      `, 'demo-' + slug, dob, JSON.stringify(profile), photo);
     }
   });
 }

@@ -13,7 +13,7 @@ npm run dev
 
 Open [Quietly](http://127.0.0.1:4445). The web server proxies API requests and WebSockets to the API on `127.0.0.1:3000`. Check [API health](http://127.0.0.1:3000/api/health). `npm run dev` builds and starts the API alongside Vite; restart it after backend edits. For an existing production build, use `npm start`. Stop both processes with Ctrl+C.
 
-Create an account and complete your profile to browse. Demo profiles have fictional names and AI-generated portraits, display a Demo tag, and match automatically when liked. Their chat saves your messages but never replies. To test mutual likes and live replies, register two compatible accounts in separate browser profiles or an incognito window.
+Create an account and complete your profile to browse. Quietly seeds 108 fictional demo profiles, including 50 additional men and 50 additional women with broad preferences for discovery testing. Demos reuse the eight bundled AI-generated portraits, display a Demo tag, and match automatically when liked. Their chat saves your messages but never replies. To test mutual likes and live replies, register two compatible accounts in separate browser profiles or an incognito window.
 
 ```sh
 npm run typecheck
@@ -127,7 +127,7 @@ interface Message {
 
 The timestamps are ISO 8601 UTC strings. Match IDs are UUIDs. User IDs are opaque strings. Messages use increasing integer IDs. Reading history leaves unread counts unchanged until the read request; a lower read watermark cannot undo an existing read. Closed matches disappear from both users’ lists, and both lose history and send access.
 
-All eight demo profiles are labeled with `isDemo: true`. Demo participants have no credentials and send no messages. The expected portrait filenames are `fern-fable.png`, `milo-murmur.png`, `quill-quartz.png`, `juniper-jot.png`, `otto-orbit.png`, `bixie-birch.png`, `pippin-pause.png` and `lark-lantern.png`.
+All demo profiles are labeled with `isDemo: true`. Demo participants have no credentials and send no messages. The expected portrait filenames are `fern-fable.png`, `milo-murmur.png`, `quill-quartz.png`, `juniper-jot.png`, `otto-orbit.png`, `bixie-birch.png`, `pippin-pause.png` and `lark-lantern.png`.
 
 ### Socket.IO
 

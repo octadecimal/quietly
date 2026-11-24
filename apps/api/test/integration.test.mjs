@@ -305,32 +305,58 @@ test('liking requires a compatible profile and concurrent or repeated likes crea
   }
 });
 
-test('eight labeled demos seed idempotently, never log in and match only after a like', async t => {
+test('108 labeled demos seed idempotently with bundled portraits and broad discovery', async t => {
   const api = await fixture(t);
-  const user = await api.register();
-  await profile(api, user, { gender: 'woman', preferredGenders: ['woman', 'man', 'nonbinary', 'other'],
-    minAge: 18, maxAge: 100 });
-  const original = api.database.all('SELECT id, email, password_hash, photo, profile FROM users WHERE is_demo = 1 ORDER BY id');
-  assert.equal(original.length, 8);
-  for (const row of original) {
+  const demoRows = api.database.all('SELECT id, email, password_hash, photo, profile FROM users WHERE is_demo = 1');
+  assert.equal(demoRows.length, 108);
+  const portraits = new URL('../../web/public/demo/', import.meta.url);
+  const assets = await readdir(portraits);
+  const originalIds = new Set(assets.map(asset => 'demo-' + asset.slice(0, -4)));
+  const genders = { man: 0, woman: 0 };
+  for (const row of demoRows) {
     assert.equal(row.email, null);
     assert.equal(row.password_hash, null);
-    assert.match(row.photo, /^\/demo\/[a-z-]+\.png$/);
+    assert.match(row.photo, /^\/demo\/[a-z-]+\.png(?:#[a-z-]+)?$/);
+    const pathname = new URL(row.photo, 'https://example.test').pathname;
+    assert.ok(assets.includes(pathname.slice('/demo/'.length)), row.photo);
+    if (!originalIds.has(row.id)) genders[JSON.parse(row.profile).gender]++;
   }
-  const demo = (await browse(api, user.cookie)).body.profiles.find(person => person.isDemo);
+  assert.deepEqual(genders, { man: 50, woman: 50 });
+  for (const asset of assets) {
+    const id = 'demo-' + asset.slice(0, -4);
+    assert.equal(demoRows.find(row => row.id === id)?.photo, '/demo/' + asset);
+  }
+
+  const woman = await api.register();
+  const man = await api.register();
+  await profile(api, woman, { name: 'Edited account', minAge: 18, maxAge: 100 });
+  await profile(api, man, { gender: 'man', preferredGenders: ['woman'], minAge: 18, maxAge: 100 });
+  const discoveredMen = await browse(api, woman.cookie);
+  const discoveredWomen = await browse(api, man.cookie);
+  for (const [result, gender] of [[discoveredMen, 'man'], [discoveredWomen, 'woman']]) {
+    assert.equal(result.status, 200);
+    const candidates = result.body.profiles.filter(person => person.isDemo && !originalIds.has(person.id));
+    assert.equal(candidates.length, 50);
+    assert.ok(candidates.every(person => person.gender === gender));
+  }
+
+  const demo = discoveredMen.body.profiles.find(person => person.isDemo && !originalIds.has(person.id));
   assert.ok(demo);
-  assert.deepEqual((await matches(api, user.cookie)).body, { matches: [] });
+  assert.deepEqual((await matches(api, woman.cookie)).body, { matches: [] });
   assert.equal((await api.request('/auth/login', { method: 'POST',
     body: { email: demo.id + '@example.test', password } })).status, 401);
-  const matched = await like(api, user.cookie, demo.id);
+  const matched = await like(api, woman.cookie, demo.id);
   assert.equal(matched.status, 200);
   assert.equal(matched.body.match.isDemo, true);
   assert.equal(matched.body.match.other.isDemo, true);
 
-  api.database.run("UPDATE users SET profile = json_set(profile, '$.city', 'Operator edit') WHERE id = ?", demo.id);
+  api.database.run("UPDATE users SET profile = json_set(profile, '$.city', 'Operator edit') WHERE id IN (?, ?)",
+    demo.id, 'demo-milo-murmur');
+  const accounts = () => api.database.all('SELECT * FROM users ORDER BY id');
+  const beforeRestart = accounts();
   await api.restart();
-  assert.equal(api.database.get('SELECT COUNT(*) AS count FROM users WHERE is_demo = 1').count, 8);
-  const stored = (await matches(api, user.cookie)).body.matches;
+  assert.deepEqual(accounts(), beforeRestart);
+  const stored = (await matches(api, woman.cookie)).body.matches;
   assert.equal(stored.length, 1);
   assert.equal(stored[0].id, matched.body.match.id);
   assert.equal(stored[0].other.city, 'Operator edit');

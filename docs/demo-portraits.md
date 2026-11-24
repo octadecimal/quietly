@@ -2,6 +2,8 @@
 
 Created with the built-in image-generation tool for fictional adult demo profiles. These are not photographs of real members. All demo profiles must retain their visible Demo labels. Original generated images retained in the Codex image output directory.
 
+The 50 additional men share `milo-murmur.png` and `otto-orbit.png`. The 50 additional women share `fern-fable.png`, `juniper-jot.png`, and `lark-lantern.png`. Each additional demo has a distinct URL fragment that points to the same bundled file.
+
 ## milo-murmur.png
 
 Use case: photorealistic-natural. Asset type: fictional adult dating-app demo profile portrait for Quietly. Create one square natural candid head-and-shoulders photograph of an entirely fictional adult man about 28, warm medium-brown skin, short curly dark hair, subtle round glasses, relaxed smile, casual cream sweater in a softly blurred bookshop. Soft natural window light, realistic skin texture, approachable unpolished everyday appearance. Center face in upper-middle, enough space around head for a compact card crop. Only one person. No words, logos, watermarks or UI. No resemblance to a specific real person.
