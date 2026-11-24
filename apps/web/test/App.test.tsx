@@ -193,13 +193,15 @@ test('chat merges duplicate delivery, reconciles history and unread on reconnect
 
 test('an ambiguous socket acknowledgement keeps the original client message ID for retry', async () => {
   window.history.replaceState(null, '', '/#/matches/' + matchId);
+  let randomFill = 0;
+  vi.stubGlobal('crypto', { getRandomValues: (bytes: Uint8Array) => { bytes.fill(++randomFill); return bytes; } });
   request.mockImplementation(async path => {
     if (path === '/api/auth/me') return response(account);
     if (path === '/api/matches') return response({ matches: [match] });
     if (path === '/api/matches/' + matchId + '/messages') return response({ messages: [], nextBefore: null });
     return response(null, 404);
   });
-  socket.emitWithAck.mockRejectedValueOnce(new Error('timeout')).mockImplementationOnce(async (_event, data) => ({
+  socket.emitWithAck.mockRejectedValueOnce(new Error('timeout')).mockImplementation(async (_event, data) => ({
     ok: true, duplicate: true, message: sampleMessage(3, data.text, 'me', data.clientMessageId),
   }));
   const user = userEvent.setup();
@@ -211,6 +213,13 @@ test('an ambiguous socket acknowledgement keeps the original client message ID f
   await thread.findByText('Retry this');
   expect(socket.emitWithAck.mock.calls).toHaveLength(2);
   expect(socket.emitWithAck.mock.calls[0]).toEqual(socket.emitWithAck.mock.calls[1]);
+  const firstId = socket.emitWithAck.mock.calls[0][1].clientMessageId;
+  expect(firstId).toMatch(/^[a-f0-9]{32}$/);
+  await user.type(screen.getByLabelText('Message'), 'A separate send');
+  await user.click(screen.getByRole('button', { name: 'Send' }));
+  await thread.findByText('A separate send');
+  expect(socket.emitWithAck.mock.calls[2][1].clientMessageId).toMatch(/^[a-f0-9]{32}$/);
+  expect(socket.emitWithAck.mock.calls[2][1].clientMessageId).not.toBe(firstId);
 });
 
 test('a replacement account cookie clears the old profile draft and requires sign-in', async () => {
