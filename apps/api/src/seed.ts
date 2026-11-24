@@ -23,7 +23,7 @@ const demos = [
 const demoGroups = [
   {
     gender: 'man',
-    photoSlugs: ['milo-murmur', 'otto-orbit'],
+    previousPhotoSlugs: ['milo-murmur', 'otto-orbit'],
     names: [
       'Adrian Aster', 'Benji Bell', 'Caleb Brook', 'Dante Cedar', 'Eli Clover',
       'Felix Dale', 'Gabe Drift', 'Hugo Elm', 'Isaac Finch', 'Jasper Gale',
@@ -39,7 +39,7 @@ const demoGroups = [
   },
   {
     gender: 'woman',
-    photoSlugs: ['fern-fable', 'juniper-jot', 'lark-lantern'],
+    previousPhotoSlugs: ['fern-fable', 'juniper-jot', 'lark-lantern'],
     names: [
       'Ada Alden', 'Bea Aster', 'Celia Bell', 'Dahlia Brook', 'Elsie Cedar',
       'Fatima Clover', 'Gia Dale', 'Hana Drift', 'Inez Elm', 'Jade Finch',
@@ -55,22 +55,20 @@ const demoGroups = [
   },
 ] as const;
 
-const extraDemos = demoGroups.flatMap(({ gender, photoSlugs, names }) => names.map((name, index) => {
+const extraDemos = demoGroups.flatMap(({ gender, previousPhotoSlugs, names }) => names.map((name, index) => {
   const slug = 'seeded-' + name.toLowerCase().replaceAll(' ', '-');
   const dob = `${1977 + index % 26}-06-15`;
   const [, , , , , , , city, interests, idealWeekend] = demos[index % demos.length];
-  const photoSlug = photoSlugs[index % photoSlugs.length];
-  // The fragment keeps stored photo values unique while browsers share the same PNG.
-  const photo = `/demo/${photoSlug}.png#${slug}`;
+  const previousPhoto = `/demo/${previousPhotoSlugs[index % previousPhotoSlugs.length]}.png#${slug}`;
   return [slug, name, dob, gender, ['woman', 'man', 'nonbinary', 'other'], 18, 120,
-    city, interests, idealWeekend, photo] as const;
+    city, interests, idealWeekend, `/demo/${slug}.webp`, previousPhoto] as const;
 }));
 
 export function seedDemos(db: Database) {
   db.transaction(() => {
     for (const demo of [...demos, ...extraDemos]) {
       const [slug, name, dob, gender, preferences, minAge, maxAge, city, interests, idealWeekend,
-        photo = '/demo/' + slug + '.png'] = demo;
+        photo = '/demo/' + slug + '.png', previousPhoto = null] = demo;
       const profile: Profile = {
         name, city, gender, preferredGenders: [...preferences], minAge, maxAge,
         interests: [...interests], idealWeekend,
@@ -79,8 +77,9 @@ export function seedDemos(db: Database) {
       };
       db.run(`
         INSERT INTO users (id, date_of_birth, is_demo, profile, photo) VALUES (?, ?, 1, ?, ?)
-        ON CONFLICT(id) DO NOTHING
-      `, 'demo-' + slug, dob, JSON.stringify(profile), photo);
+        ON CONFLICT(id) DO UPDATE SET photo = excluded.photo
+        WHERE users.is_demo = 1 AND users.photo = ?
+      `, 'demo-' + slug, dob, JSON.stringify(profile), photo, previousPhoto);
     }
   });
 }

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash, scryptSync } from 'node:crypto';
-import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { io } from 'socket.io-client';
@@ -305,24 +305,29 @@ test('liking requires a compatible profile and concurrent or repeated likes crea
   }
 });
 
-test('108 labeled demos seed idempotently with bundled portraits and broad discovery', async t => {
+test('108 labeled demos seed idempotently with distinct bundled portraits and broad discovery', async t => {
   const api = await fixture(t);
   const demoRows = api.database.all('SELECT id, email, password_hash, photo, profile FROM users WHERE is_demo = 1');
   assert.equal(demoRows.length, 108);
   const portraits = new URL('../../web/public/demo/', import.meta.url);
-  const assets = await readdir(portraits);
-  const originalIds = new Set(assets.map(asset => 'demo-' + asset.slice(0, -4)));
+  const originals = (await readdir(portraits)).filter(asset => asset.endsWith('.png'));
+  assert.equal(originals.length, 8);
+  const originalIds = new Set(originals.map(asset => 'demo-' + asset.slice(0, -4)));
+  assert.equal(new Set(demoRows.map(row => new URL(row.photo, 'https://example.test').pathname)).size, 108);
+  const portraitHashes = new Set();
   const genders = { man: 0, woman: 0 };
   for (const row of demoRows) {
     assert.equal(row.email, null);
     assert.equal(row.password_hash, null);
-    assert.match(row.photo, /^\/demo\/[a-z-]+\.png(?:#[a-z-]+)?$/);
-    const pathname = new URL(row.photo, 'https://example.test').pathname;
-    assert.ok(assets.includes(pathname.slice('/demo/'.length)), row.photo);
+    assert.match(row.photo, /^\/demo\/[a-z-]+\.(?:png|webp)$/);
+    const file = await readFile(new URL(row.photo.slice('/demo/'.length), portraits));
+    assert.equal((await sharp(file).metadata()).format, row.photo.split('.').at(-1));
+    portraitHashes.add(createHash('sha256').update(file).digest('hex'));
     if (!originalIds.has(row.id)) genders[JSON.parse(row.profile).gender]++;
   }
+  assert.equal(portraitHashes.size, 108);
   assert.deepEqual(genders, { man: 50, woman: 50 });
-  for (const asset of assets) {
+  for (const asset of originals) {
     const id = 'demo-' + asset.slice(0, -4);
     assert.equal(demoRows.find(row => row.id === id)?.photo, '/demo/' + asset);
   }
@@ -360,6 +365,22 @@ test('108 labeled demos seed idempotently with bundled portraits and broad disco
   assert.equal(stored.length, 1);
   assert.equal(stored[0].id, matched.body.match.id);
   assert.equal(stored[0].other.city, 'Operator edit');
+});
+
+test('startup replaces shared demo portraits and preserves operator edits', async t => {
+  const api = await fixture(t);
+  const id = 'demo-seeded-adrian-aster';
+  const editedId = 'demo-seeded-ada-alden';
+  api.database.run(`UPDATE users SET photo = ?, profile = json_set(profile, '$.city', 'Operator edit')
+    WHERE id = ?`, '/demo/milo-murmur.png#seeded-adrian-aster', id);
+  api.database.run('UPDATE users SET photo = NULL WHERE id = ?', editedId);
+
+  await api.restart();
+
+  const find = userId => ({ ...api.database.get(`SELECT photo, json_extract(profile, '$.city') AS city
+    FROM users WHERE id = ?`, userId) });
+  assert.deepEqual(find(id), { photo: '/demo/seeded-adrian-aster.webp', city: 'Operator edit' });
+  assert.equal(find(editedId).photo, null);
 });
 
 function socketFor(t, api, cookie, requestOrigin = origin, transports = ['websocket']) {

@@ -2,7 +2,11 @@
 
 Created with the built-in image-generation tool for fictional adult demo profiles. These are not photographs of real members. All demo profiles must retain their visible Demo labels. Original generated images retained in the Codex image output directory.
 
-The 50 additional men share `milo-murmur.png` and `otto-orbit.png`. The 50 additional women share `fern-fable.png`, `juniper-jot.png`, and `lark-lantern.png`. Each additional demo has a distinct URL fragment that points to the same bundled file.
+## Additional demo portraits
+
+The 50 additional men and 50 additional women each have an individually generated portrait. The bundled files are square WebP images named `seeded-<name-slug>.webp`.
+
+The built-in image generation prompts asked for one fictional adult matching each profile's gender and approximate age, with varied features, hair, clothing and everyday settings. Each prompt specified a centered candid head-and-shoulders photograph in natural light, with realistic skin texture and room for a card crop. Prompts excluded text, logos, watermarks and resemblance to any specific real person.
 
 ## milo-murmur.png
 

@@ -13,7 +13,7 @@ npm run dev
 
 Open [Quietly](http://127.0.0.1:4445). The web server proxies API requests and WebSockets to the API on `127.0.0.1:3000`. Check [API health](http://127.0.0.1:3000/api/health). `npm run dev` builds and starts the API alongside Vite; restart it after backend edits. For an existing production build, use `npm start`. Stop both processes with Ctrl+C.
 
-Create an account and complete your profile to browse. Quietly seeds 108 fictional demo profiles, including 50 additional men and 50 additional women with broad preferences for discovery testing. Demos reuse the eight bundled AI-generated portraits, display a Demo tag, and match automatically when liked. Their chat saves your messages but never replies. To test mutual likes and live replies, register two compatible accounts in separate browser profiles or an incognito window.
+Create an account and complete your profile to browse. Quietly seeds 108 fictional demo profiles, including 50 additional men and 50 additional women with broad preferences for discovery testing. Each demo has its own bundled AI-generated portrait, displays a Demo tag, and matches automatically when liked. Their chat saves your messages but never replies. To test mutual likes and live replies, register two compatible accounts in separate browser profiles or an incognito window.
 
 ```sh
 npm run typecheck
@@ -33,7 +33,7 @@ Integration and browser tests start loopback servers with disposable SQLite and 
 | `QUIETLY_ORIGINS` | Comma-separated exact origins. Defaults to both `http://localhost` and `http://127.0.0.1` on the API port and port 4445. The frontend dev proxy should forward `/api` and the WebSocket upgrade on `/socket.io`. |
 | `QUIETLY_SECURE_COOKIES` | Set to `true` only when accessing the API over HTTPS. The local HTTP default is `false`. |
 
-The backend uses one local process per data directory. SQLite opens schema version 1 and seeds demos on startup. Existing seed rows keep their data. Reports can be reviewed locally with a SQLite client, for example:
+The backend uses one local process per data directory. SQLite opens schema version 1 and seeds demos on startup. Existing seed rows keep their data, with the earlier shared demo portrait URLs upgraded to individual portraits. Reports can be reviewed locally with a SQLite client, for example:
 
 ```sh
 sqlite3 -readonly .quietly/quietly.sqlite "SELECT id, reporter_id, target_id, reason, created_at FROM reports ORDER BY id DESC;"
@@ -127,7 +127,7 @@ interface Message {
 
 The timestamps are ISO 8601 UTC strings. Match IDs are UUIDs. User IDs are opaque strings. Messages use increasing integer IDs. Reading history leaves unread counts unchanged until the read request; a lower read watermark cannot undo an existing read. Closed matches disappear from both users’ lists, and both lose history and send access.
 
-All demo profiles are labeled with `isDemo: true`. Demo participants have no credentials and send no messages. The expected portrait filenames are `fern-fable.png`, `milo-murmur.png`, `quill-quartz.png`, `juniper-jot.png`, `otto-orbit.png`, `bixie-birch.png`, `pippin-pause.png` and `lark-lantern.png`.
+All demo profiles are labeled with `isDemo: true`. Demo participants have no credentials and send no messages. The original eight portraits use `.png` filenames. Each additional demo uses a `.webp` filename based on its seed ID.
 
 ### Socket.IO
 
