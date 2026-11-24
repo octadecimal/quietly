@@ -11,7 +11,7 @@ npm ci
 npm run dev
 ```
 
-Open [Quietly](http://127.0.0.1:5173). The web server proxies API requests and WebSockets to the API on `127.0.0.1:3000`. Check [API health](http://127.0.0.1:3000/api/health). `npm run dev` builds and starts the API alongside Vite; restart it after backend edits. For an existing production build, use `npm start`. Stop both processes with Ctrl+C.
+Open [Quietly](http://127.0.0.1:4445). The web server proxies API requests and WebSockets to the API on `127.0.0.1:3000`. Check [API health](http://127.0.0.1:3000/api/health). `npm run dev` builds and starts the API alongside Vite; restart it after backend edits. For an existing production build, use `npm start`. Stop both processes with Ctrl+C.
 
 Create an account and complete your profile to browse. Demo profiles have fictional names and AI-generated portraits, display a Demo tag, and match automatically when liked. Their chat saves your messages but never replies. To test mutual likes and live replies, register two compatible accounts in separate browser profiles or an incognito window.
 
@@ -28,9 +28,9 @@ Integration and browser tests start loopback servers with disposable SQLite and 
 | Environment variable | Default and behavior |
 | --- | --- |
 | `PORT` | `3000`. The API binds to loopback. |
-| `QUIETLY_WEB_PORT` | `5173`. The web server binds to loopback. For a custom port, include its browser origin in `QUIETLY_ORIGINS`. |
+| `QUIETLY_WEB_PORT` | `4445`. The web server binds to loopback. For a custom port, include its browser origin in `QUIETLY_ORIGINS`. |
 | `QUIETLY_DATA_DIR` | Repository-root `.quietly/`. Holds `quietly.sqlite`, SQLite WAL sidecars if present, and `uploads/`. Use an absolute path to place data elsewhere. |
-| `QUIETLY_ORIGINS` | Comma-separated exact origins. Defaults to both `http://localhost` and `http://127.0.0.1` on the API port and port 5173. The frontend dev proxy should forward `/api` and the WebSocket upgrade on `/socket.io`. |
+| `QUIETLY_ORIGINS` | Comma-separated exact origins. Defaults to both `http://localhost` and `http://127.0.0.1` on the API port and port 4445. The frontend dev proxy should forward `/api` and the WebSocket upgrade on `/socket.io`. |
 | `QUIETLY_NATIVE_ORIGINS` | Comma-separated exact origins for Android bearer sessions. Empty by default. Use `http://localhost` for the USB debug app or `https://localhost` for a release build. Keep these separate from the web cookie origins. |
 | `QUIETLY_SECURE_COOKIES` | Set to `true` only when accessing the API over HTTPS. The local HTTP default is `false`. |
 

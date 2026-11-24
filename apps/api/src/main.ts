@@ -70,7 +70,7 @@ async function main() {
   const app = await createApp({
     dataDir: process.env.QUIETLY_DATA_DIR ?? fileURLToPath(new URL('../../../.quietly/', import.meta.url)),
     origins: (process.env.QUIETLY_ORIGINS ??
-      `http://localhost:${port},http://127.0.0.1:${port},http://localhost:5173,http://127.0.0.1:5173`)
+      `http://localhost:${port},http://127.0.0.1:${port},http://localhost:4445,http://127.0.0.1:4445`)
       .split(',').map(origin => origin.trim()).filter(Boolean),
     secureCookies: process.env.QUIETLY_SECURE_COOKIES === 'true',
     nativeOrigins: (process.env.QUIETLY_NATIVE_ORIGINS ?? '').split(',').map(origin => origin.trim()).filter(Boolean),

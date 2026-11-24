@@ -307,7 +307,8 @@ export async function markThreadRead(id: string, through: number) {
 export function sendMessage(id: string, text: string): boolean {
   const active = runtime;
   if (!active || !hasMatch(active, id) || snapshot().threads[id]?.pending || !active.socket.connected) return false;
-  const input = { matchId: id, clientMessageId: crypto.randomUUID(), text };
+  const input = { matchId: id, clientMessageId: Array.from(crypto.getRandomValues(new Uint8Array(16)), byte =>
+    byte.toString(16).padStart(2, '0')).join(''), text };
   void deliver(active, input);
   return true;
 }
