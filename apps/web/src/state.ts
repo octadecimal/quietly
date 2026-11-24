@@ -137,7 +137,10 @@ async function verifySession(accountId: string) {
     else if (account.profileComplete !== snapshot().account?.profileComplete) setSession(account);
     else runtime?.socket.connect();
   } catch (error) {
-    if (stillActive() && error instanceof ApiError && error.status === 401) setSession(null);
+    if (!stillActive() || !(error instanceof ApiError)) return;
+    if (error.status === 401) setSession(null);
+    // The socket authenticates again and retries when connectivity returns.
+    else if (error.status === 0 || error.status >= 500) runtime?.socket.connect();
   }
 }
 

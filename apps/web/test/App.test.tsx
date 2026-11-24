@@ -208,8 +208,12 @@ test('Android reconnects only after a foreground session check and revalidates o
   mock.secure.clear.mockResolvedValue(undefined);
   mock.addListener.mockResolvedValue({ remove: async () => {} });
   let lookup: Promise<Response> | undefined;
+  let offline = false;
   request.mockImplementation(async url => {
-    if (url.endsWith('/auth/me')) return lookup ?? response(account);
+    if (url.endsWith('/auth/me')) {
+      if (offline) throw new Error('Network unavailable');
+      return lookup ?? response(account);
+    }
     if (url.endsWith('/matches')) return response({ matches: [] });
     if (url.endsWith('/discovery')) return response({ profiles: [] });
     return response(null, 404);
@@ -230,6 +234,12 @@ test('Android reconnects only after a foreground session check and revalidates o
   lookup = undefined;
   act(() => state()({ isActive: true }));
   await waitFor(() => expect(socket.connected).toBe(true));
+
+  act(() => state()({ isActive: false }));
+  offline = true;
+  act(() => state()({ isActive: true }));
+  await waitFor(() => expect(socket.connected).toBe(true));
+  offline = false;
 
   first.unmount();
   lookup = Promise.resolve(response({ ...account, profileComplete: false }));
