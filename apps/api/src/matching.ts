@@ -197,15 +197,19 @@ export class MatchingController {
   constructor(private readonly profiles: Profiles, private readonly matching: Matching) {}
 
   @Get('discovery')
-  discovery(@Req() req: SignedInRequest) {
-    return { profiles: this.profiles.discovery(req.session.userId) };
+  discovery(@Req() req: SignedInRequest, @Query('limit') size: unknown, @Query('cursor') after: unknown) {
+    const limit = cursor(size, 'limit', 100) ?? 24;
+    if (after !== undefined && (typeof after !== 'string' || !/^[01]\.[\w-]{1,100}$/.test(after))) {
+      throw new BadRequestException('Invalid discovery cursor');
+    }
+    return this.profiles.discovery(req.session.userId, limit, after);
   }
 
   @Get('discovery/:userId')
   detail(@Req() req: SignedInRequest, @Param('userId') target: string) {
     const person = this.profiles.visible(req.session.userId, target);
     if (!person) throw new NotFoundException('Profile not found');
-    return { profile: publicProfile(person) };
+    return { profile: publicProfile(person), liked: this.profiles.hasLiked(req.session.userId, target) };
   }
 
   @Post('likes/:userId')

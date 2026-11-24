@@ -13,7 +13,7 @@ npm run dev
 
 Open [Quietly](http://127.0.0.1:4445). The web server proxies API requests and WebSockets to the API on `127.0.0.1:3000`. Check [API health](http://127.0.0.1:3000/api/health). `npm run dev` builds and starts the API alongside Vite; restart it after backend edits. For an existing production build, use `npm start`. Stop both processes with Ctrl+C.
 
-Create an account and complete your profile to browse. Quietly seeds 108 fictional demo profiles, including 50 additional men and 50 additional women with broad preferences for discovery testing. Each demo has its own bundled AI-generated portrait, displays a Demo tag, and matches automatically when liked. Their chat saves your messages but never replies. To test mutual likes and live replies, register two compatible accounts in separate browser profiles or an incognito window.
+Create an account and complete your profile to browse. Quietly seeds 216 fictional demo profiles, including 104 men and 104 women with broad preferences for discovery testing in addition to the original eight. Each demo has its own bundled AI-generated portrait, displays a Demo tag, and matches automatically when liked. Their chat saves your messages but never replies. To test mutual likes and live replies, register two compatible accounts in separate browser profiles or an incognito window.
 
 For local testing with disposable data, set `QUIETLY_TEST_ACCOUNT=true` before starting the API. Sign in with username `test` and password `test` to go straight to Discover. The seeded profile and its activity persist across restarts. If an ordinary account already uses `test@quietly.test`, it is preserved; use a fresh disposable data directory to enable the seeded login.
 
@@ -98,8 +98,8 @@ Photo input accepts JPEG, PNG, and WebP up to 4 MiB and 16 megapixels. The API v
 
 | Method and path | Input | Success |
 | --- | --- | --- |
-| `GET /discovery` | — | 200 `{ profiles: Profile[] }`. Both users' gender and age preferences must match. Incomplete profiles, self, prior outgoing likes, blocked pairs and closed matches are omitted. City is display data. |
-| `GET /discovery/:userId` | — | 200 `{ profile: Profile }` for a compatible candidate or active match. |
+| `GET /discovery` | Optional `limit` (1–100, default 24) and `cursor` from the previous page | 200 `{ profiles: Profile[], nextCursor: string \| null }`. A null cursor marks the end. Both users' gender and age preferences must match. Incomplete profiles, self, prior outgoing likes, blocked pairs and closed matches are omitted. City is display data. |
+| `GET /discovery/:userId` | — | 200 `{ profile: Profile, liked: boolean }` for a compatible candidate or active match. `liked` reports the viewer's outgoing like. |
 | `POST /likes/:userId` | — | 200 `{ match: Match \| null }`. A demo reciprocates when liked. Repeating a like cannot create another match. |
 | `GET /matches` | — | 200 `{ matches: Match[] }`. Active matches ordered by most recent activity. |
 | `GET /matches/:matchId/messages` | Optional `?before=<id>&limit=<n>` | 200 `{ messages: Message[], nextBefore: number \| null }`. Returns up to 50 by default, at most 100, with each page in oldest-first order. Use `nextBefore` as the exclusive cursor for older pages. |

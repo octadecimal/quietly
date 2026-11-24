@@ -113,8 +113,10 @@ export const api = {
     return request<{ photoUrl: string }>('/profile/photo', 'POST', body);
   },
   removePhoto: () => request<void>('/profile/photo', 'DELETE'),
-  discover: () => request<{ profiles: Profile[] }>('/discovery'),
-  person: (id: string) => request<{ profile: Profile }>('/discovery/' + person(id)),
+  discover: (cursor?: string) => request<{ profiles: Profile[]; nextCursor: string | null }>(
+    '/discovery' + (cursor ? '?cursor=' + encodeURIComponent(cursor) : ''),
+  ),
+  person: (id: string) => request<{ profile: Profile; liked: boolean }>('/discovery/' + person(id)),
   like: (id: string) => request<{ match: Match | null }>('/likes/' + person(id), 'POST'),
   matches: () => request<{ matches: Match[] }>('/matches'),
   history: (id: string, before?: number) => request<HistoryPage>(

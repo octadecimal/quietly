@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, errorText, genders, type Account, type Gender, type OwnProfile } from './api';
 import { draftFrom, validateProfile, type ProfileDraft } from './forms';
-import { finishOnboarding, setSession } from './state';
+import { finishOnboarding, saveOwnProfile, setSession } from './state';
 import { ConfirmDialog, ErrorNotice } from './ui';
 
 export function ProfileScreen({ account, onboarding }: { account: Account; onboarding: boolean }) {
@@ -62,6 +62,7 @@ export function ProfileScreen({ account, onboarding }: { account: Account; onboa
 
 function ProfileForm({ initial, onboarding }: { initial: OwnProfile | null; onboarding: boolean }) {
   const [draft, setDraft] = useState(() => draftFrom(initial));
+  const [saved, setSaved] = useState(initial);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -80,10 +81,11 @@ function ProfileForm({ initial, onboarding }: { initial: OwnProfile | null; onbo
     try {
       const payload = validateProfile(draft);
       setBusy(true);
-      const { profile } = await api.saveProfile(payload);
+      const profile = await saveOwnProfile(payload, saved);
       if (onboarding) finishOnboarding();
       else {
         setDraft(draftFrom(profile));
+        setSaved(profile);
         setNotice('Profile saved.');
       }
     } catch (failure) {

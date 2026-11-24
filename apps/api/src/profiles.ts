@@ -148,14 +148,33 @@ export class Profiles {
     return this.db.get<PersonRow>('SELECT id, date_of_birth, is_demo, profile, photo FROM users WHERE id = ?', id);
   }
 
-  discovery(id: string) {
+  discovery(id: string, limit: number, cursor: string | undefined) {
     const viewer = toProfile(this.person(id)!);
-    if (!viewer) return [];
-    return this.db.allNamed<PersonRow>(`
+    const profiles: NonNullable<ReturnType<typeof publicProfile>>[] = [];
+    if (!viewer) return { profiles, nextCursor: null };
+    const lastDemo = cursor ? Number(cursor[0]) : -1;
+    const lastId = cursor?.slice(2) ?? '';
+    let nextCursor = null;
+    let position = '';
+    for (const candidate of this.db.iterateNamed<PersonRow>(`
       SELECT ${peopleColumns} FROM users p WHERE ${visiblePeople}
+        AND (p.is_demo, p.id) > ($lastDemo, $lastId)
         AND NOT EXISTS (SELECT 1 FROM likes l WHERE l.actor_id = $viewer AND l.target_id = p.id)
       ORDER BY p.is_demo, p.id
-    `, { $viewer: id }).filter(candidate => compatible(viewer, candidate)).map(publicProfile);
+    `, { $viewer: id, $lastDemo: lastDemo, $lastId: lastId })) {
+      if (!compatible(viewer, candidate)) continue;
+      if (profiles.length === limit) {
+        nextCursor = position;
+        break;
+      }
+      profiles.push(publicProfile(candidate)!);
+      position = `${candidate.is_demo}.${candidate.id}`;
+    }
+    return { profiles, nextCursor };
+  }
+
+  hasLiked(id: string, target: string) {
+    return Boolean(this.db.get('SELECT 1 FROM likes WHERE actor_id = ? AND target_id = ?', id, target));
   }
 
   visible(id: string, target: string): PersonRow | undefined {

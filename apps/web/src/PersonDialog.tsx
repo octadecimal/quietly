@@ -1,22 +1,32 @@
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { api, errorText, type Profile } from './api';
 import { personPath, RouteLink } from './navigation';
+import { blockPerson, type LikeState } from './state';
 import { Dialog, ErrorNotice, Portrait } from './ui';
 
 export function PersonDialog({ person, conversationId, close, onBlock, like }: {
   person: Profile; conversationId?: string; close: () => void; onBlock: () => void;
-  like?: { run: () => void; busy: boolean; error: string };
+  like?: { run: () => void; action?: LikeState };
 }) {
   return <Dialog title={`${person.name}, ${person.age}`} close={close}>
     <div className="person-portrait"><Portrait profile={person} /></div>
     <PersonDetails person={person} />
-    <ErrorNotice message={like?.error ?? ''} />
-    <PersonActions person={person} onBlock={onBlock} disabled={like?.busy}>
+    <ErrorNotice message={like?.action?.error ?? ''} />
+    <PersonActions person={person} onBlock={onBlock} disabled={like?.action?.status === 'pending'}>
       <RouteLink className="button secondary" href={personPath(person.id, conversationId)}>Open full profile</RouteLink>
-      {like && <button type="button" className="button primary" disabled={like.busy}
-        aria-label={'Like ' + person.name} onClick={like.run}>♡ Like</button>}
+      {like && <LikeAction person={person} action={like.action} run={like.run} />}
     </PersonActions>
   </Dialog>;
+}
+
+export function LikeAction({ person, action, run }: {
+  person: Profile; action?: LikeState; run: () => void;
+}) {
+  if (action?.status === 'pending') return <p role="status" className="notice">Liking {person.name}…</p>;
+  if (action?.status === 'liked') return <p role="status" className="notice">You liked {person.name}.</p>;
+  const label = action?.status === 'failed' ? 'Retry like' : 'Like';
+  return <button type="button" className="button primary" aria-label={label + ' ' + person.name}
+    onClick={run}><span aria-hidden="true">♡ </span>{label}</button>;
 }
 
 export function PersonDetails({ person }: { person: Profile }) {
@@ -55,8 +65,7 @@ export function PersonActions({ person, onBlock, disabled, modal, children }: {
     setError('');
     try {
       if (action === 'block') {
-        await api.block(person.id);
-        onBlock();
+        if (await blockPerson(person.id)) onBlock();
       } else if (action === 'report') {
         await api.report(person.id, reason);
         setReported(true);

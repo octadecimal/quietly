@@ -1,50 +1,61 @@
-import { useEffect, useState } from 'react';
-import { api, errorText, type Profile } from './api';
-import { navigate, personPath, RouteLink } from './navigation';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { ApiError, errorText, type Profile } from './api';
+import { personPath, RouteLink } from './navigation';
 import { PersonDialog } from './PersonDialog';
-import { refreshMatches, rememberMatch } from './state';
+import { likePerson, loadDiscovery, loadPerson, refreshMatches, restoreDiscoveryScroll, type useQuietly } from './state';
 import { ErrorNotice, Portrait } from './ui';
 
-export function DiscoverScreen() {
-  const [profiles, setProfiles] = useState<Profile[] | null>(null);
-  const [loadError, setLoadError] = useState('');
-  const [attempt, setAttempt] = useState(0);
-  const [actionError, setActionError] = useState('');
+export function DiscoverScreen({ state }: { state: ReturnType<typeof useQuietly> }) {
+  const { discovery: { profiles, cursor, loading, error }, likes, lastLiked, hiddenPeople } = state;
+  const loadingMessage = cursor === undefined ? 'Loading profiles…'
+    : loading === 'refresh' ? 'Refreshing profiles…' : 'Loading more profiles…';
   const [status, setStatus] = useState('');
-  const [busy, setBusy] = useState(false);
   const [selected, setSelected] = useState<Profile | null>(null);
-  useEffect(() => {
-    let current = true;
-    setLoadError('');
-    void api.discover().then(({ profiles }) => {
-      if (current) setProfiles(profiles);
-    }, error => {
-      if (current) setLoadError(errorText(error));
-    });
-    return () => { current = false; };
-  }, [attempt]);
+  const [quickError, setQuickError] = useState<{ person: Profile; message: string } | null>(null);
+  const interaction = useRef(0);
+  const bottom = useRef<HTMLDivElement>(null);
+  const visible = profiles.filter(person => !hiddenPeople[person.id]
+    && (!likes[person.id] || likes[person.id].status === 'failed'));
+  const actions = Object.entries(likes).filter(([id, action]) =>
+    !hiddenPeople[id] && (id !== selected?.id || action.status === 'unavailable'));
+  const latestLike = actions.find(([id, action]) => id === lastLiked && action.status === 'liked')?.[1];
 
-  function remove(person: Profile) {
-    setProfiles(current => current?.filter(profile => profile.id !== person.id) ?? null);
+  useLayoutEffect(restoreDiscoveryScroll, []);
+  useEffect(() => {
+    void loadDiscovery(true);
+    return () => { interaction.current++; };
+  }, []);
+  useEffect(() => {
+    if (!bottom.current || cursor == null || error || loading || !('IntersectionObserver' in window)) return;
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) void loadDiscovery();
+    }, { rootMargin: '300px' });
+    observer.observe(bottom.current);
+    return () => observer.disconnect();
+  }, [cursor, error, loading]);
+
+  async function openQuickView(person: Profile) {
+    const opened = ++interaction.current;
+    const current = () => interaction.current === opened;
+    setQuickError(null);
+    try {
+      const detail = await loadPerson(person.id, current);
+      if (detail && current()) setSelected(detail);
+    } catch (error) {
+      if (current() && !(error instanceof ApiError && error.status === 404)) {
+        setQuickError({ person, message: errorText(error) });
+      }
+    }
+  }
+
+  function closeQuickView() {
+    interaction.current++;
     setSelected(null);
   }
 
-  async function like(person: Profile) {
-    setBusy(true);
-    setActionError('');
-    setStatus('');
-    try {
-      const { match } = await api.like(person.id);
-      remove(person);
-      if (match) {
-        rememberMatch(match);
-        if (window.location.hash === '#/discover') navigate('#/matches/' + match.id);
-      } else setStatus(`You liked ${person.name}.`);
-    } catch (error) {
-      setActionError(errorText(error));
-    } finally {
-      setBusy(false);
-    }
+  function like(person: Profile) {
+    const started = interaction.current;
+    void likePerson(person, () => interaction.current === started);
   }
 
   return <>
@@ -52,16 +63,20 @@ export function DiscoverScreen() {
       <h1>Find your kind of company.</h1>
       <p className="muted">Different stories. A few things in common. Take a look around and see who catches your eye.</p>
     </div>
-    <ErrorNotice message={loadError} retry={() => setAttempt(current => current + 1)} />
-    {!selected && <ErrorNotice message={actionError} />}
+    {actions.filter(([, action]) => action.status === 'pending').map(([id, action]) =>
+      <p key={id} role="status" className="notice">Liking {action.name}…</p>)}
+    {latestLike && <p role="status" className="notice">You liked {latestLike.name}.</p>}
+    {actions.filter(([, action]) => action.error).map(([id, action]) =>
+      <ErrorNotice key={id} message={action.error ?? ''} />)}
     {status && <p role="status" className="notice">{status}</p>}
-    {!profiles && !loadError && <p role="status" className="muted">Loading profiles…</p>}
-    {profiles?.length === 0 && <p className="panel">No profiles to show right now.</p>}
-    {!!profiles?.length && <section className="discover-grid" aria-label="Discover profiles">
-      {profiles.map(person => {
+    {quickError && <ErrorNotice message={quickError.message} retry={() => void openQuickView(quickError.person)} />}
+    {cursor === null && visible.length === 0 && <p className="panel">No profiles to show right now.</p>}
+    {!!visible.length && <section className="discover-grid" aria-label="Discover profiles">
+      {visible.map(person => {
         const label = `${person.name.split(/\s+/)[0]}, ${person.age}`;
+        const likeLabel = likes[person.id]?.status === 'failed' ? 'Retry like' : 'Like';
         return <article className="profile-card" aria-labelledby={'person-' + person.id} key={person.id}>
-          <Portrait profile={person} />
+          <Portrait profile={person} lazy />
           <div className="card-details">
             <h2 id={'person-' + person.id}>{label}</h2>
             <p className="city">{person.city}</p>
@@ -72,20 +87,30 @@ export function DiscoverScreen() {
                   View profile
                 </RouteLink>
                 <button className="view-link" type="button" aria-label={'Quick view for ' + person.name}
-                  disabled={busy} onClick={() => { setActionError(''); setSelected(person); }}>Quick view</button>
+                  onClick={() => void openQuickView(person)}>Quick view</button>
               </div>
-              <button className="button primary like-button" type="button" aria-label={'Like ' + person.name}
-                disabled={busy} onClick={() => void like(person)}><span aria-hidden="true">♡ </span>Like</button>
+              <button className="button primary like-button" type="button" aria-label={likeLabel + ' ' + person.name}
+                onClick={() => like(person)}>
+                <span aria-hidden="true">♡ </span>{likeLabel}
+              </button>
             </div>
           </div>
         </article>;
       })}
     </section>}
-    {profiles?.some(person => person.isDemo) && <p className="demo-note">Profiles tagged “Demo profile” are fictional and automatically match for testing.</p>}
-    {selected && <PersonDialog person={selected} close={() => setSelected(null)} onBlock={() => {
-      remove(selected);
-      setStatus(`${selected.name} was blocked.`);
-      void refreshMatches();
-    }} like={{ run: () => void like(selected), busy, error: actionError }} />}
+    {visible.some(person => person.isDemo) && <p className="demo-note">Profiles tagged “Demo profile” are fictional and automatically match for testing.</p>}
+    <div ref={bottom} className="demo-note">
+      {error && <ErrorNotice message={error.message} retry={() => void loadDiscovery(error.refresh)} />}
+      {!error && (loading || cursor === undefined
+        ? <p role="status" className="muted">{loadingMessage}</p>
+        : cursor === null ? <p role="status" className="muted">No more profiles.</p>
+        : <button type="button" className="button secondary" onClick={() => void loadDiscovery()}>Load more</button>)}
+    </div>
+    {selected && !hiddenPeople[selected.id] && likes[selected.id]?.status !== 'unavailable' &&
+      <PersonDialog person={selected} close={closeQuickView} onBlock={() => {
+        closeQuickView();
+        setStatus(`${selected.name} was blocked.`);
+        void refreshMatches();
+      }} like={{ action: likes[selected.id], run: () => like(selected) }} />}
   </>;
 }

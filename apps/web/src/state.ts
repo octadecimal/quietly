@@ -1,7 +1,8 @@
 import { hookstate, useHookstate } from '@hookstate/core';
 import { io, type Socket } from 'socket.io-client';
 import { api, ApiError, errorText, onSessionExpired } from './api';
-import type { Account, HistoryPage, Match, Message, MessageAck, MessageInput } from './api';
+import type { Account, HistoryPage, Match, Message, MessageAck, MessageInput, OwnProfile, Profile, ProfileInput } from './api';
+import { navigate } from './navigation';
 
 type Connection = 'offline' | 'connecting' | 'online';
 type Pending = { input: MessageInput; error: string };
@@ -16,6 +17,15 @@ interface Thread {
   readError: string;
   pending: Pending | null;
 }
+export type LikeState = { status: 'pending' | 'liked' | 'failed' | 'unavailable'; name: string; error?: string };
+interface Discovery {
+  profiles: readonly Profile[];
+  cursor: string | null | undefined;
+  pages: number;
+  loading: false | 'refresh' | 'more';
+  error: { message: string; refresh: boolean } | null;
+}
+const emptyDiscovery: Discovery = { profiles: [], cursor: undefined, pages: 0, loading: false, error: null };
 interface Quietly {
   account: Account | null;
   loadingSession: boolean;
@@ -24,11 +34,15 @@ interface Quietly {
   matches: readonly Match[] | null;
   matchesError: string;
   threads: Record<string, Thread>;
+  discovery: Discovery;
+  likes: Record<string, LikeState>;
+  lastLiked: string | null;
+  hiddenPeople: Record<string, true>;
 }
 
 const initial: Quietly = {
   account: null, loadingSession: true, sessionError: '', connection: 'offline',
-  matches: null, matchesError: '', threads: {},
+  matches: null, matchesError: '', threads: {}, discovery: emptyDiscovery, likes: {}, lastLiked: null, hiddenPeople: {},
 };
 export const emptyThread: Thread = {
   draft: '',
@@ -48,11 +62,13 @@ type Writes = { 'message:send': (data: MessageInput, ack: (result: MessageAck) =
 interface Runtime {
   accountId: string;
   socket: Socket<Events, Writes>;
-  matchRequest: number;
+  matchRequest?: Promise<boolean>;
   activeThread: string | null;
   revoked: Set<string>;
   historyRequests: Map<string, symbol>;
   reads: Map<string, { complete: number; pending: Set<number> }>;
+  discoveryRequest: symbol | undefined;
+  discoveryScroll: number;
 }
 
 let runtime: Runtime | undefined;
@@ -85,8 +101,8 @@ export function setSession(account: Account | null) {
 
   const socket: Runtime['socket'] = io({ transports: ['websocket'], withCredentials: true, autoConnect: false });
   const active: Runtime = {
-    accountId: account.id, socket, matchRequest: 0, activeThread: null, revoked: new Set(),
-    historyRequests: new Map(), reads: new Map(),
+    accountId: account.id, socket, activeThread: null, revoked: new Set(),
+    historyRequests: new Map(), reads: new Map(), discoveryRequest: undefined, discoveryScroll: 0,
   };
   runtime = active;
   socket.on('connect', () => {
@@ -149,6 +165,165 @@ export function finishOnboarding() {
   if (account && !account.profileComplete) setSession({ ...account, profileComplete: true });
 }
 
+export async function saveOwnProfile(input: ProfileInput, previous: OwnProfile | null) {
+  const active = runtime;
+  const { profile } = await api.saveProfile(input);
+  if (active && runtime === active && previous && (
+    profile.gender !== previous.gender || profile.minAge !== previous.minAge || profile.maxAge !== previous.maxAge
+    || profile.preferredGenders.length !== previous.preferredGenders.length
+    || profile.preferredGenders.some(gender => !previous.preferredGenders.includes(gender))
+  )) {
+    active.discoveryRequest = undefined;
+    active.discoveryScroll = 0;
+    update({ discovery: emptyDiscovery, lastLiked: null });
+  }
+  return profile;
+}
+
+export function restoreDiscoveryScroll() {
+  const active = runtime;
+  if (!active) return;
+  if (window.scrollY !== active.discoveryScroll) window.scrollTo(0, active.discoveryScroll);
+  const save = () => {
+    if (window.location.hash === '#/discover') active.discoveryScroll = window.scrollY;
+  };
+  window.addEventListener('scroll', save);
+  return () => window.removeEventListener('scroll', save);
+}
+
+export async function loadDiscovery(refresh = false) {
+  const active = runtime;
+  const { discovery: current, likes: previousLikes } = snapshot();
+  if (!active || (!refresh && (active.discoveryRequest || current.cursor === null))) return;
+  const request = Symbol();
+  active.discoveryRequest = request;
+  update({ discovery: { ...current, loading: refresh ? 'refresh' : 'more', error: null } });
+  try {
+    const pages = refresh ? Math.max(1, current.pages) : current.pages + 1;
+    const fetched = new Map<string, Profile>();
+    let cursor = refresh ? undefined : current.cursor ?? undefined;
+    for (let index = refresh ? 0 : current.pages; index < pages; index++) {
+      const page = await api.discover(cursor);
+      if (runtime !== active || active.discoveryRequest !== request) return;
+      for (const person of page.profiles) fetched.set(person.id, person);
+      if (page.nextCursor === null) {
+        cursor = undefined;
+        break;
+      }
+      cursor = page.nextCursor;
+    }
+    const profiles = refresh ? fetched : new Map([
+      ...current.profiles.map(person => [person.id, person] as const), ...fetched,
+    ]);
+    store.set(latest => {
+      const likes = { ...latest.likes };
+      for (const [id, action] of Object.entries(previousLikes)) {
+        if (action.status === 'unavailable' && likes[id] === action && (refresh || fetched.has(id))) delete likes[id];
+      }
+      return {
+        ...latest, likes,
+        discovery: {
+          profiles: [...profiles.values()].filter(person => !latest.hiddenPeople[person.id]),
+          cursor: cursor ?? null, pages, loading: false, error: null,
+        },
+      };
+    });
+  } catch (error) {
+    if (runtime === active && active.discoveryRequest === request) {
+      update({ discovery: { ...current, loading: false, error: { message: errorText(error), refresh } } });
+    }
+  } finally {
+    if (active.discoveryRequest === request) active.discoveryRequest = undefined;
+  }
+}
+
+function setPersonLike(id: string, action: LikeState | undefined, announce = false) {
+  store.set(current => {
+    const likes = { ...current.likes };
+    if (action) likes[id] = action;
+    else delete likes[id];
+    return { ...current, likes, lastLiked: announce ? id : current.lastLiked };
+  });
+}
+
+function markUnavailable(person: Profile) {
+  setPersonLike(person.id, { status: 'unavailable', name: person.name, error: `${person.name} is no longer available.` });
+}
+
+export async function loadPerson(id: string, isCurrent: () => boolean) {
+  const active = runtime;
+  const { likes, discovery } = snapshot();
+  const previous = likes[id];
+  const current = () => runtime === active && isCurrent() && !snapshot().hiddenPeople[id];
+  const sameAction = () => snapshot().likes[id] === previous && previous?.status !== 'pending';
+  if (!active || !current()) return;
+  try {
+    const { profile, liked } = await api.person(id);
+    if (!current()) return;
+    if (sameAction()) {
+      if (liked && previous?.status !== 'liked') setPersonLike(id, { status: 'liked', name: profile.name });
+      else if (!liked && previous?.status === 'unavailable') setPersonLike(id, undefined);
+    }
+    return profile;
+  } catch (error) {
+    if (!current()) return;
+    if (sameAction() && error instanceof ApiError && error.status === 404) {
+      const cached = discovery.profiles.find(person => person.id === id);
+      if (cached) markUnavailable(cached);
+    }
+    throw error;
+  }
+}
+
+function hidePerson(id: string) {
+  store.set(current => ({ ...current, hiddenPeople: { ...current.hiddenPeople, [id]: true } }));
+}
+
+export async function blockPerson(id: string) {
+  const active = runtime;
+  await api.block(id);
+  if (active && runtime === active) hidePerson(id);
+  return active !== undefined && runtime === active;
+}
+
+export async function likePerson(person: Profile, mayNavigate = () => true) {
+  const active = runtime;
+  const { likes, hiddenPeople } = snapshot();
+  const previous = likes[person.id]?.status;
+  if (!active || hiddenPeople[person.id] || previous === 'pending' || previous === 'liked' || previous === 'unavailable') return;
+  const origin = window.location.hash;
+  let left = false;
+  const leave = () => { left = true; };
+  const current = () => runtime === active && !snapshot().hiddenPeople[person.id];
+  window.addEventListener('hashchange', leave, { once: true });
+  setPersonLike(person.id, { status: 'pending', name: person.name });
+  try {
+    const { match } = await api.like(person.id);
+    if (!current()) return;
+    // The other person may have closed the match before the like response arrived.
+    const confirmed = match && await refreshMatches();
+    if (!current()) return;
+    if (match && confirmed && !hasMatch(active, match.id)) {
+      active.revoked.add(match.id);
+      hidePerson(person.id);
+      return;
+    }
+    setPersonLike(person.id, { status: 'liked', name: person.name }, true);
+    if (match && confirmed && !left && window.location.hash === origin && mayNavigate()) {
+      navigate('#/matches/' + match.id);
+    }
+  } catch (error) {
+    if (current()) {
+      if (error instanceof ApiError && error.status === 404) markUnavailable(person);
+      else setPersonLike(person.id, {
+        status: 'failed', name: person.name, error: `Could not like ${person.name}. ${errorText(error)}`,
+      });
+    }
+  } finally {
+    window.removeEventListener('hashchange', leave);
+  }
+}
+
 function hasMatch(active: Runtime, id: string) {
   return runtime === active && !active.revoked.has(id) && !!snapshot().matches?.some(match => match.id === id);
 }
@@ -157,17 +332,17 @@ export function setMessageDraft(id: string, draft: string) {
   if (runtime && hasMatch(runtime, id)) updateThread(id, thread => ({ ...thread, draft }));
 }
 
-export async function refreshMatches() {
+export function refreshMatches(): Promise<boolean> {
   const active = runtime;
-  if (!active) return;
-  const request = ++active.matchRequest;
-  try {
-    const { matches } = await api.matches();
-    if (runtime !== active || request !== active.matchRequest) return;
+  if (!active) return Promise.resolve(false);
+  const request: Promise<boolean> = api.matches().then(({ matches }) => {
+    if (runtime !== active) return false;
+    if (request !== active.matchRequest) return active.matchRequest!;
     const available = matches.filter(match => !active.revoked.has(match.id));
     const ids = new Set(available.map(match => match.id));
     for (const previous of snapshot().matches ?? []) {
       if (!ids.has(previous.id)) {
+        hidePerson(previous.other.id);
         active.revoked.add(previous.id);
         active.historyRequests.delete(previous.id);
         active.reads.delete(previous.id);
@@ -175,16 +350,15 @@ export async function refreshMatches() {
     }
     const threads = Object.fromEntries(Object.entries(snapshot().threads).filter(([id]) => ids.has(id)));
     update({ matches: available, matchesError: '', threads });
-  } catch (error) {
-    if (runtime === active && request === active.matchRequest) update({ matchesError: errorText(error) });
-  }
-}
-
-export function rememberMatch(match: Match) {
-  const current = snapshot().matches ?? [];
-  if (!runtime || runtime.revoked.has(match.id)) return;
-  ++runtime.matchRequest;
-  update({ matches: [match, ...current.filter(item => item.id !== match.id)] });
+    return true;
+  }, error => {
+    if (runtime !== active) return false;
+    if (request !== active.matchRequest) return active.matchRequest!;
+    update({ matchesError: errorText(error) });
+    return false;
+  });
+  active.matchRequest = request;
+  return request;
 }
 
 export function forgetMatch(id: string) {
@@ -193,6 +367,8 @@ export function forgetMatch(id: string) {
   runtime.historyRequests.delete(id);
   runtime.reads.delete(id);
   const threads = { ...snapshot().threads };
+  const person = snapshot().matches?.find(match => match.id === id)?.other;
+  if (person) hidePerson(person.id);
   delete threads[id];
   update({ matches: snapshot().matches?.filter(match => match.id !== id) ?? [], threads });
 }

@@ -308,7 +308,7 @@ test('discovery requires reciprocal gender and age preferences and keeps public 
   const male = { city: 'Elsewhere', gender: 'man', preferredGenders: ['woman'] };
 
   assert.equal((await browse(api)).status, 401);
-  assert.deepEqual((await browse(api, alice.cookie)).body, { profiles: [] });
+  assert.deepEqual((await browse(api, alice.cookie)).body, { profiles: [], nextCursor: null });
   await profile(api, alice, { minAge: 18, maxAge: 35 });
   await profile(api, bob, male);
   await profile(api, noReciprocalGender, { ...male, preferredGenders: ['man'] });
@@ -323,6 +323,7 @@ test('discovery requires reciprocal gender and age preferences and keeps public 
   assert.equal((await api.request('/discovery/' + noReciprocalAge.id, { cookie: alice.cookie })).status, 404);
   const detail = await api.request('/discovery/' + bob.id, { cookie: alice.cookie });
   assert.equal(detail.status, 200);
+  assert.equal(detail.body.liked, false);
   for (const field of ['email', 'dateOfBirth', 'preferredGenders', 'minAge', 'maxAge']) {
     assert.equal(Object.hasOwn(detail.body.profile, field), false, field);
   }
@@ -344,6 +345,7 @@ test('liking requires a compatible profile and concurrent or repeated likes crea
   assert.equal((await like(api, alice.cookie, other.id)).status, 404);
   assert.equal((await like(api, alice.cookie, alice.id)).status, 404);
   assert.deepEqual((await like(api, alice.cookie, bob.id)).body, { match: null });
+  assert.equal((await api.request('/discovery/' + bob.id, { cookie: alice.cookie })).body.liked, true);
   assert.deepEqual((await like(api, alice.cookie, bob.id)).body, { match: null });
   assert.equal((await browse(api, alice.cookie)).body.profiles.some(person => person.id === bob.id), false);
   assert.deepEqual((await matches(api, alice.cookie)).body, { matches: [] });
@@ -360,15 +362,51 @@ test('liking requires a compatible profile and concurrent or repeated likes crea
   }
 });
 
-test('108 labeled demos seed idempotently with distinct bundled portraits and broad discovery', async t => {
+test('discovery cursors visit eligible people exactly once even after the cursor profile is liked', async t => {
+  const api = await fixture(t);
+  const viewer = await api.register();
+  const blocked = await api.register();
+  const incompatible = await api.register();
+  await profile(api, viewer, { minAge: 18, maxAge: 120 });
+  await profile(api, blocked, { gender: 'man', preferredGenders: ['woman'] });
+  await profile(api, incompatible, { gender: 'man', preferredGenders: ['man'] });
+  assert.equal((await api.request('/blocks/' + blocked.id, { method: 'POST', cookie: viewer.cookie })).status, 204);
+  const expected = api.database.all(`SELECT id FROM users WHERE is_demo = 1
+    AND json_extract(profile, '$.gender') = 'man' ORDER BY id`).map(row => row.id);
+  const get = query => api.request('/discovery' + query, { cookie: viewer.cookie });
+  const first = await get('');
+  assert.equal(first.status, 200);
+  assert.deepEqual(first.body.profiles.map(person => person.id), expected.slice(0, 24));
+  assert.equal(typeof first.body.nextCursor, 'string');
+  const id = first.body.profiles.at(-1).id;
+  assert.equal((await like(api, viewer.cookie, id)).status, 200);
+  assert.equal((await api.request('/discovery/' + blocked.id, { cookie: viewer.cookie })).status, 404);
+  assert.equal((await api.request('/discovery/' + incompatible.id, { cookie: viewer.cookie })).status, 404);
+  const seen = first.body.profiles.map(person => person.id);
+  let nextCursor = first.body.nextCursor;
+  for (let pages = 0; nextCursor && pages < expected.length; pages++) {
+    const next = await get('?limit=7&cursor=' + encodeURIComponent(nextCursor));
+    assert.equal(next.status, 200);
+    assert.ok(next.body.profiles.length <= 7);
+    seen.push(...next.body.profiles.map(person => person.id));
+    nextCursor = next.body.nextCursor;
+  }
+  assert.equal(nextCursor, null);
+  assert.deepEqual(seen, expected);
+  for (const query of ['?cursor=', '?cursor=bad', '?limit=0', '?limit=101', '?limit=2.5', '?limit=2&limit=3']) {
+    assert.equal((await get(query)).status, 400, query);
+  }
+});
+
+test('216 labeled demos seed idempotently with distinct bundled portraits and broad discovery', async t => {
   const api = await fixture(t);
   const demoRows = api.database.all('SELECT id, email, password_hash, photo, profile FROM users WHERE is_demo = 1');
-  assert.equal(demoRows.length, 108);
+  assert.equal(demoRows.length, 216);
   const portraits = new URL('../../web/public/demo/', import.meta.url);
   const originals = (await readdir(portraits)).filter(asset => asset.endsWith('.png'));
   assert.equal(originals.length, 8);
   const originalIds = new Set(originals.map(asset => 'demo-' + asset.slice(0, -4)));
-  assert.equal(new Set(demoRows.map(row => new URL(row.photo, 'https://example.test').pathname)).size, 108);
+  assert.equal(new Set(demoRows.map(row => row.photo)).size, 216);
   const portraitHashes = new Set();
   const genders = { man: 0, woman: 0 };
   for (const row of demoRows) {
@@ -376,12 +414,16 @@ test('108 labeled demos seed idempotently with distinct bundled portraits and br
     assert.equal(row.password_hash, null);
     assert.match(row.photo, /^\/demo\/[a-z-]+\.(?:png|webp)$/);
     const file = await readFile(new URL(row.photo.slice('/demo/'.length), portraits));
-    assert.equal((await sharp(file).metadata()).format, row.photo.split('.').at(-1));
+    const format = row.photo.split('.').at(-1);
+    const metadata = await sharp(file).metadata();
+    assert.equal(metadata.format, format);
+    if (format === 'webp') assert.deepEqual([metadata.width, metadata.height], [512, 512]);
+    await sharp(file).stats();
     portraitHashes.add(createHash('sha256').update(file).digest('hex'));
     if (!originalIds.has(row.id)) genders[JSON.parse(row.profile).gender]++;
   }
-  assert.equal(portraitHashes.size, 108);
-  assert.deepEqual(genders, { man: 50, woman: 50 });
+  assert.equal(portraitHashes.size, 216);
+  assert.deepEqual(genders, { man: 104, woman: 104 });
   for (const asset of originals) {
     const id = 'demo-' + asset.slice(0, -4);
     assert.equal(demoRows.find(row => row.id === id)?.photo, '/demo/' + asset);
@@ -391,16 +433,22 @@ test('108 labeled demos seed idempotently with distinct bundled portraits and br
   const man = await api.register();
   await profile(api, woman, { name: 'Edited account', minAge: 18, maxAge: 100 });
   await profile(api, man, { gender: 'man', preferredGenders: ['woman'], minAge: 18, maxAge: 100 });
-  const discoveredMen = await browse(api, woman.cookie);
-  const discoveredWomen = await browse(api, man.cookie);
-  for (const [result, gender] of [[discoveredMen, 'man'], [discoveredWomen, 'woman']]) {
-    assert.equal(result.status, 200);
-    const candidates = result.body.profiles.filter(person => person.isDemo && !originalIds.has(person.id));
-    assert.equal(candidates.length, 50);
+  async function allDemos(cookie, gender) {
+    const first = await api.request('/discovery?limit=100', { cookie });
+    assert.equal(first.status, 200);
+    assert.equal(first.body.profiles.length, 100);
+    const last = await api.request('/discovery?limit=100&cursor=' + encodeURIComponent(first.body.nextCursor), { cookie });
+    assert.equal(last.status, 200);
+    assert.equal(last.body.nextCursor, null);
+    const candidates = [...first.body.profiles, ...last.body.profiles]
+      .filter(person => person.isDemo && !originalIds.has(person.id));
+    assert.equal(new Set(candidates.map(person => person.id)).size, 104);
     assert.ok(candidates.every(person => person.gender === gender));
+    return candidates;
   }
 
-  const demo = discoveredMen.body.profiles.find(person => person.isDemo && !originalIds.has(person.id));
+  const demo = (await allDemos(woman.cookie, 'man')).find(person => person.id === 'demo-seeded-adrian-aster');
+  await allDemos(man.cookie, 'woman');
   assert.ok(demo);
   assert.deepEqual((await matches(api, woman.cookie)).body, { matches: [] });
   assert.equal((await api.request('/auth/login', { method: 'POST',

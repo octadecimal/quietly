@@ -55,7 +55,7 @@ export function App() {
         : personId ? <PersonScreen key={account.id + route} id={personId} conversationId={conversationId} state={state} />
         : current === '#/you' ? <ProfileScreen account={account} onboarding={false} />
         : current === '#/matches' ? <MatchesScreen matchId={matchId} state={state} account={account} />
-        : <DiscoverScreen />}
+        : <DiscoverScreen state={state} />}
     </main>
   </div>;
 }
