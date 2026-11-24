@@ -1,6 +1,6 @@
 # Quietly
 
-Dating for introverts. A local prototype with adult accounts, mutual discovery, and persistent chat. The API workspace is available now. The web workspace and demo portraits are separate implementation tasks.
+Dating for introverts. A mobile-friendly prototype with adult accounts, mutual discovery, and persistent live chat. Built with React 18, TypeScript, Tailwind, Hookstate, NestJS, and SQLite.
 
 ## Run locally
 
@@ -11,19 +11,24 @@ npm ci
 npm run dev
 ```
 
-The API listens on `127.0.0.1:3000`. Check [API health](http://127.0.0.1:3000/api/health). `npm run dev` builds and starts the API. For an existing build, use `npm start`. Stop the process with Ctrl+C.
+Open [Quietly](http://127.0.0.1:5173). The web server proxies API requests and WebSockets to the API on `127.0.0.1:3000`. Check [API health](http://127.0.0.1:3000/api/health). `npm run dev` builds and starts the API alongside Vite; restart it after backend edits. For an existing production build, use `npm start`. Stop both processes with Ctrl+C.
+
+Create an account and complete your profile to browse. Demo profiles have fictional names and AI-generated portraits, display a Demo tag, and match automatically when liked. Their chat saves your messages but never replies. To test mutual likes and live replies, register two compatible accounts in separate browser profiles or an incognito window.
 
 ```sh
 npm run typecheck
 npm test
 npm run build
+npx playwright install chromium
+npm run e2e
 ```
 
-The integration tests start loopback HTTP servers with real WebSocket clients and disposable SQLite and upload directories. Ubuntu CI runs the same checks after `npm ci`.
+Integration and browser tests start loopback servers with disposable SQLite and upload directories. The browser suite exercises signup, mutual matching, live chat and reconnect, safety controls, responsive discovery, and photo editing. Ubuntu CI runs these checks after `npm ci`.
 
 | Environment variable | Default and behavior |
 | --- | --- |
 | `PORT` | `3000`. The API binds to loopback. |
+| `QUIETLY_WEB_PORT` | `5173`. The web server binds to loopback. For a custom port, include its browser origin in `QUIETLY_ORIGINS`. |
 | `QUIETLY_DATA_DIR` | Repository-root `.quietly/`. Holds `quietly.sqlite`, SQLite WAL sidecars if present, and `uploads/`. Use an absolute path to place data elsewhere. |
 | `QUIETLY_ORIGINS` | Comma-separated exact origins. Defaults to both `http://localhost` and `http://127.0.0.1` on the API port and port 5173. The frontend dev proxy should forward `/api` and the WebSocket upgrade on `/socket.io`. |
 | `QUIETLY_SECURE_COOKIES` | Set to `true` only when accessing the API over HTTPS. The local HTTP default is `false`. |
@@ -84,7 +89,7 @@ type OwnProfile = Profile & { preferredGenders: Gender[]; minAge: number; maxAge
 
 The initial profile save requires `name` (1–60 characters), `city` (1–80), `gender`, `preferredGenders` (1–4 supported values) and ordered integer `minAge`/`maxAge` values from 18 to 9999. Later edits can send any subset. Optional fields default to empty and can be cleared with an empty string or array. Bounds are 500 characters for `bio`, 300 for `idealWeekend`, 120 for `relationshipIntent`, and 10 `interests` of 1–30 characters each. Text is trimmed. The API derives `age` and keeps email, date of birth and preferences out of other users' profile responses.
 
-Photo input accepts JPEG, PNG, and WebP up to 4 MiB and 16 megapixels. The API verifies and decodes the actual image, normalizes orientation, limits output dimensions to 1024 pixels per side, and strips metadata when encoding WebP. Uploading again replaces the prior URL. Demo URLs point to future web assets under `/demo/`; no external images are fetched.
+Photo input accepts JPEG, PNG, and WebP up to 4 MiB and 16 megapixels. The API verifies and decodes the actual image, normalizes orientation, limits output dimensions to 1024 pixels per side, and strips metadata when encoding WebP. Uploading again replaces the prior URL. Demo URLs point to bundled assets under `/demo/`; no external images are fetched. See [portrait provenance](docs/demo-portraits.md).
 
 ### Discovery, matches and safety
 
