@@ -1,7 +1,7 @@
 import { hookstate, useHookstate } from '@hookstate/core';
 import { io, type Socket } from 'socket.io-client';
 import { api, ApiError, errorText, onSessionExpired } from './api';
-import type { Account, HistoryPage, Match, Message, MessageAck, MessageInput, OwnProfile, Profile, ProfileInput } from './api';
+import type { Account, DiscoveryProfile, HistoryPage, Match, Message, MessageAck, MessageInput, OwnProfile, Profile, ProfileInput } from './api';
 import { navigate } from './navigation';
 
 type Connection = 'offline' | 'connecting' | 'online';
@@ -17,7 +17,7 @@ interface Thread {
   readError: string;
   pending: Pending | null;
 }
-export type LikeState = { status: 'pending' | 'liked' | 'failed' | 'unavailable'; name: string; error?: string };
+export type LikeState = { status: 'pending' | 'liked' | 'failed' | 'unavailable'; error?: string };
 interface Discovery {
   profiles: readonly Profile[];
   cursor: string | null | undefined;
@@ -36,13 +36,12 @@ interface Quietly {
   threads: Record<string, Thread>;
   discovery: Discovery;
   likes: Record<string, LikeState>;
-  lastLiked: string | null;
   hiddenPeople: Record<string, true>;
 }
 
 const initial: Quietly = {
   account: null, loadingSession: true, sessionError: '', connection: 'offline',
-  matches: null, matchesError: '', threads: {}, discovery: emptyDiscovery, likes: {}, lastLiked: null, hiddenPeople: {},
+  matches: null, matchesError: '', threads: {}, discovery: emptyDiscovery, likes: {}, hiddenPeople: {},
 };
 export const emptyThread: Thread = {
   draft: '',
@@ -175,7 +174,7 @@ export async function saveOwnProfile(input: ProfileInput, previous: OwnProfile |
   )) {
     active.discoveryRequest = undefined;
     active.discoveryScroll = 0;
-    update({ discovery: emptyDiscovery, lastLiked: null });
+    update({ discovery: emptyDiscovery });
   }
   return profile;
 }
@@ -200,7 +199,7 @@ export async function loadDiscovery(refresh = false) {
   update({ discovery: { ...current, loading: refresh ? 'refresh' : 'more', error: null } });
   try {
     const pages = refresh ? Math.max(1, current.pages) : current.pages + 1;
-    const fetched = new Map<string, Profile>();
+    const fetched = new Map<string, DiscoveryProfile>();
     let cursor = refresh ? undefined : current.cursor ?? undefined;
     for (let index = refresh ? 0 : current.pages; index < pages; index++) {
       const page = await api.discover(cursor);
@@ -220,6 +219,11 @@ export async function loadDiscovery(refresh = false) {
       for (const [id, action] of Object.entries(previousLikes)) {
         if (action.status === 'unavailable' && likes[id] === action && (refresh || fetched.has(id))) delete likes[id];
       }
+      for (const [id, person] of fetched) {
+        if (person.liked && !latest.hiddenPeople[id] && (!likes[id] || likes[id].status === 'failed')) {
+          likes[id] = { status: 'liked' };
+        }
+      }
       return {
         ...latest, likes,
         discovery: {
@@ -237,17 +241,17 @@ export async function loadDiscovery(refresh = false) {
   }
 }
 
-function setPersonLike(id: string, action: LikeState | undefined, announce = false) {
+function setPersonLike(id: string, action: LikeState | undefined) {
   store.set(current => {
     const likes = { ...current.likes };
     if (action) likes[id] = action;
     else delete likes[id];
-    return { ...current, likes, lastLiked: announce ? id : current.lastLiked };
+    return { ...current, likes };
   });
 }
 
 function markUnavailable(person: Profile) {
-  setPersonLike(person.id, { status: 'unavailable', name: person.name, error: `${person.name} is no longer available.` });
+  setPersonLike(person.id, { status: 'unavailable', error: `${person.name} is no longer available.` });
 }
 
 export async function loadPerson(id: string, isCurrent: () => boolean) {
@@ -261,7 +265,7 @@ export async function loadPerson(id: string, isCurrent: () => boolean) {
     const { profile, liked } = await api.person(id);
     if (!current()) return;
     if (sameAction()) {
-      if (liked && previous?.status !== 'liked') setPersonLike(id, { status: 'liked', name: profile.name });
+      if (liked && previous?.status !== 'liked') setPersonLike(id, { status: 'liked' });
       else if (!liked && previous?.status === 'unavailable') setPersonLike(id, undefined);
     }
     return profile;
@@ -296,7 +300,7 @@ export async function likePerson(person: Profile, mayNavigate = () => true) {
   const leave = () => { left = true; };
   const current = () => runtime === active && !snapshot().hiddenPeople[person.id];
   window.addEventListener('hashchange', leave, { once: true });
-  setPersonLike(person.id, { status: 'pending', name: person.name });
+  setPersonLike(person.id, { status: 'pending' });
   try {
     const { match } = await api.like(person.id);
     if (!current()) return;
@@ -308,7 +312,7 @@ export async function likePerson(person: Profile, mayNavigate = () => true) {
       hidePerson(person.id);
       return;
     }
-    setPersonLike(person.id, { status: 'liked', name: person.name }, true);
+    setPersonLike(person.id, { status: 'liked' });
     if (match && confirmed && !left && window.location.hash === origin && mayNavigate()) {
       navigate('#/matches/' + match.id);
     }
@@ -316,7 +320,7 @@ export async function likePerson(person: Profile, mayNavigate = () => true) {
     if (current()) {
       if (error instanceof ApiError && error.status === 404) markUnavailable(person);
       else setPersonLike(person.id, {
-        status: 'failed', name: person.name, error: `Could not like ${person.name}. ${errorText(error)}`,
+        status: 'failed', error: `Could not like ${person.name}. ${errorText(error)}`,
       });
     }
   } finally {

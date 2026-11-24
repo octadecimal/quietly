@@ -22,6 +22,8 @@ export interface Profile {
   isDemo: boolean;
   autoMatches?: boolean;
 }
+export type DiscoveryProfile = Profile & { liked: boolean };
+
 export interface OwnProfile extends Profile {
   preferredGenders: Gender[];
   minAge: number;
@@ -114,7 +116,7 @@ export const api = {
     return request<{ photoUrl: string }>('/profile/photo', 'POST', body);
   },
   removePhoto: () => request<void>('/profile/photo', 'DELETE'),
-  discover: (cursor?: string) => request<{ profiles: Profile[]; nextCursor: string | null }>(
+  discover: (cursor?: string) => request<{ profiles: DiscoveryProfile[]; nextCursor: string | null }>(
     '/discovery' + (cursor ? '?cursor=' + encodeURIComponent(cursor) : ''),
   ),
   person: (id: string) => request<{ profile: Profile; liked: boolean }>('/discovery/' + person(id)),

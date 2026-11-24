@@ -22,11 +22,18 @@ export function PersonDialog({ person, conversationId, close, onBlock, like }: {
 export function LikeAction({ person, action, run }: {
   person: Profile; action?: LikeState; run: () => void;
 }) {
-  if (action?.status === 'pending') return <p role="status" className="notice">Liking {person.name}…</p>;
-  if (action?.status === 'liked') return <p role="status" className="notice">You liked {person.name}.</p>;
-  const label = action?.status === 'failed' ? 'Retry like' : 'Like';
-  return <button type="button" className="button primary" aria-label={label + ' ' + person.name}
-    onClick={run}><span aria-hidden="true">♡ </span>{label}</button>;
+  const pending = action?.status === 'pending';
+  const liked = pending || action?.status === 'liked';
+  const failed = action?.status === 'failed';
+  const label = liked ? 'Liked' : failed ? 'Retry' : 'Like';
+  return <>
+    <button type="button" className={'button like-button ' + (liked ? 'primary' : 'secondary')}
+      disabled={liked} aria-busy={pending || undefined} aria-label={(failed ? 'Retry like' : label) + ' ' + person.name}
+      onClick={run}><span aria-hidden="true">{liked ? '♥' : '♡'}</span>{label}</button>
+    <span className="sr-only" role="status">
+      {pending ? `Liking ${person.name}…` : liked ? `You liked ${person.name}.` : ''}
+    </span>
+  </>;
 }
 
 export function PersonDetails({ person }: { person: Profile }) {

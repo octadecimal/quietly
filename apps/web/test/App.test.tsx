@@ -106,7 +106,7 @@ test('demo cards stay labeled and their like opens a fictional conversation', as
   let matches: typeof match[] = [];
   request.mockImplementation(async path => {
     if (path === '/api/auth/me') return response(account);
-    if (path === '/api/discovery') return response({ profiles: [demo], nextCursor: null });
+    if (path === '/api/discovery') return response({ profiles: [{ ...demo, liked: false }], nextCursor: null });
     if (path === '/api/matches') return response({ matches });
     if (path === '/api/likes/' + demo.id) {
       matches = [match];

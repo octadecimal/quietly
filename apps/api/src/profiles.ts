@@ -151,16 +151,17 @@ export class Profiles {
 
   discovery(id: string, limit: number, cursor: string | undefined) {
     const viewer = toProfile(this.person(id)!);
-    const profiles: NonNullable<ReturnType<typeof publicProfile>>[] = [];
+    const profiles: (NonNullable<ReturnType<typeof publicProfile>> & { liked: boolean })[] = [];
     if (!viewer) return { profiles, nextCursor: null };
     const lastDemo = cursor ? Number(cursor[0]) : -1;
     const lastId = cursor?.slice(2) ?? '';
     let nextCursor = null;
     let position = '';
-    for (const candidate of this.db.iterateNamed<PersonRow>(`
-      SELECT ${peopleColumns} FROM users p WHERE ${visiblePeople}
+    for (const candidate of this.db.iterateNamed<PersonRow & { liked: number }>(`
+      SELECT ${peopleColumns},
+        EXISTS (SELECT 1 FROM likes l WHERE l.actor_id = $viewer AND l.target_id = p.id) AS liked
+      FROM users p WHERE ${visiblePeople}
         AND (p.is_demo, p.id) > ($lastDemo, $lastId)
-        AND NOT EXISTS (SELECT 1 FROM likes l WHERE l.actor_id = $viewer AND l.target_id = p.id)
       ORDER BY p.is_demo, p.id
     `, { $viewer: id, $lastDemo: lastDemo, $lastId: lastId })) {
       if (!compatible(viewer, candidate)) continue;
@@ -168,7 +169,7 @@ export class Profiles {
         nextCursor = position;
         break;
       }
-      profiles.push(publicProfile(candidate)!);
+      profiles.push({ ...publicProfile(candidate)!, liked: Boolean(candidate.liked) });
       position = `${candidate.is_demo}.${candidate.id}`;
     }
     return { profiles, nextCursor };

@@ -83,7 +83,8 @@ p { line-height: 1.55; overflow-wrap: anywhere; }
   color: var(--primary); text-align: left; font-size: .78rem; font-weight: 600;
 }
 .view-link:hover { text-decoration: underline; }
-.like-button { white-space: nowrap; }
+.like-button { flex: none; inline-size: 4.75rem; white-space: nowrap; }
+.like-button:disabled { opacity: 1; }
 .demo-note { margin: 18px 0 0; color: var(--muted); font-size: .75rem; text-align: center; }
 
 .panel { min-width: 0; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); padding: 20px; }

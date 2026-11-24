@@ -99,7 +99,7 @@ Photo input accepts JPEG, PNG, and WebP up to 4 MiB and 16 megapixels. The API v
 
 | Method and path | Input | Success |
 | --- | --- | --- |
-| `GET /discovery` | Optional `limit` (1–100, default 24) and `cursor` from the previous page | 200 `{ profiles: Profile[], nextCursor: string \| null }`. A null cursor marks the end. Both users' gender and age preferences must match. Incomplete profiles, self, prior outgoing likes, blocked pairs and closed matches are omitted. City is display data. |
+| `GET /discovery` | Optional `limit` (1–100, default 24) and `cursor` from the previous page | 200 `{ profiles: (Profile & { liked: boolean })[], nextCursor: string \| null }`. A null cursor marks the end. Both users' gender and age preferences must match. Incomplete profiles, self, blocked pairs and closed matches are omitted. `liked` reports the signed-in viewer's outgoing like. Liked profiles keep their place in Discover. City is display data. |
 | `GET /discovery/:userId` | — | 200 `{ profile: Profile, liked: boolean }` for a compatible candidate or active match. `liked` reports the viewer's outgoing like. |
 | `POST /likes/:userId` | — | 200 `{ match: Match \| null }`. Original demo profiles reciprocate automatically. Additional demos save the outgoing like and return a null match for new likes. Repeating a like cannot create another match. |
 | `GET /matches` | — | 200 `{ matches: Match[] }`. Active matches ordered by most recent activity. |

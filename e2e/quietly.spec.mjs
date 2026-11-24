@@ -70,10 +70,9 @@ test('two accounts match, send live, recover missed chat and unread, and lose ac
       await expect(alice.getByText(text, { exact: true })).toBeVisible();
     }
     await like(alice, 'Bob Pebble');
-    await expect(alice.getByText('You liked Bob Pebble.')).toBeVisible();
+    await expect(alice.getByRole('button', { name: 'Liked Bob Pebble', exact: true })).toBeDisabled();
     await alice.reload();
-    await expect(alice.getByText('You liked Bob Pebble.')).toBeVisible();
-    await expect(alice.getByRole('button', { name: 'Like Bob Pebble' })).toHaveCount(0);
+    await expect(alice.getByRole('button', { name: 'Liked Bob Pebble', exact: true })).toBeDisabled();
     await alice.getByRole('link', { name: 'Matches', exact: true }).click();
     await expect(alice.getByText('No matches yet.')).toBeVisible();
     await like(bob, 'Alice Paper');
@@ -238,7 +237,7 @@ test('compact discovery uses four and two columns with demo portraits, mobile ch
   await expect(page.getByText('No matches yet.')).toBeVisible();
   expect((await page.request.get(origin + '/api/matches/' + matchId + '/messages')).status()).toBe(404);
   await page.getByRole('link', { name: 'Discover' }).click();
-  await expect(page.getByRole('button', { name: 'Like Milo Murmur' })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'View profile for Milo Murmur' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Quick view for Fern Fable' }).click();
   await dialog.getByRole('button', { name: 'Block', exact: true }).click();
   await expect(dialog.getByRole('button', { name: 'Cancel', exact: true })).toBeFocused();
@@ -263,7 +262,7 @@ test('discovery preloads, retries a slow failed page, and keeps pages and scroll
   const firstPage = await cards.evaluateAll(items => items.map(card => card.getAttribute('aria-labelledby')));
   const load = page.getByRole('button', { name: 'Load more' });
   await load.scrollIntoViewIfNeeded();
-  await expect(page.getByRole('status')).toContainText('Loading more profiles');
+  await expect(page.getByText('Loading more profiles…')).toBeVisible();
   await seen.promise;
   release.resolve();
   await expect(page.getByRole('alert')).toBeVisible();
@@ -317,10 +316,12 @@ test('optimistic likes are individually pending, roll back in order, and cannot 
     }
   });
   await first.evaluate(button => { button.click(); button.click(); });
-  await expect(first).toHaveCount(0);
-  await expect(page.getByText('Liking Milo Murmur…')).toBeVisible();
+  const firstLiked = cards.getByRole('button', { name: 'Liked Milo Murmur', exact: true });
+  const secondLiked = cards.getByRole('button', { name: 'Liked Otto Orbit', exact: true });
+  await expect(firstLiked).toHaveAttribute('aria-busy', 'true');
+  await expect(page.getByText('Liking Milo Murmur…')).toBeAttached();
   await second.click();
-  await expect(second).toHaveCount(0);
+  await expect(secondLiked).toHaveAttribute('aria-busy', 'true');
   await expect.poll(() => requests).toBe(2);
   release.resolve();
   await expect(page.getByRole('alert')).toContainText('Milo Murmur');
@@ -330,9 +331,9 @@ test('optimistic likes are individually pending, roll back in order, and cannot 
   await page.getByRole('link', { name: 'Discover', exact: true }).click();
   await expect(retryFirst).toBeEnabled();
   matched.resolve();
-  await expect(page.getByText('You liked Otto Orbit.')).toBeVisible();
+  await expect(secondLiked).toBeDisabled();
+  await expect(secondLiked).not.toHaveAttribute('aria-busy', 'true');
   await expect(page).toHaveURL(/#\/discover$/);
-  await expect(second).toHaveCount(0);
   expect(requests).toBe(2);
 });
 
@@ -392,8 +393,10 @@ test('quick view and full profile show pending likes and offer retry after a fai
     const surface = view === 'Quick view' ? page.getByRole('dialog') : page.getByRole('main');
     const button = surface.getByRole('button', { name: /^(?:Like|Retry like) Milo Murmur$/i });
     await button.click();
-    await expect(surface.getByText('Liking Milo Murmur…')).toBeVisible();
-    await expect(button).toHaveCount(0);
+    const liked = surface.getByRole('button', { name: 'Liked Milo Murmur', exact: true });
+    await expect(liked).toBeDisabled();
+    await expect(liked).toHaveAttribute('aria-busy', 'true');
+    await expect(surface.getByText('Liking Milo Murmur…')).toBeAttached();
     release.resolve();
     await expect(surface.getByRole('alert')).toContainText('Could not like Milo Murmur');
     await expect(button).toHaveAccessibleName('Retry like Milo Murmur');
@@ -407,7 +410,7 @@ test('quick view and full profile show pending likes and offer retry after a fai
   }
 });
 
-test('a discovery page captured before a like and a block does not bring either profile back', async ({ page, origin }) => {
+test('a discovery page captured before a like and a block keeps the saved like and hides the blocked profile', async ({ page, origin }) => {
   await page.addInitScript(() => { delete window.IntersectionObserver; });
   await signUp(page, origin, 'Filter Spruce', 'woman', ['Man']);
   const cards = page.getByRole('region', { name: 'Discover profiles' }).getByRole('article');
@@ -427,7 +430,7 @@ test('a discovery page captured before a like and a block does not bring either 
     await expect(page.getByRole('heading', { name: new RegExp('^' + person.name + ',') })).toBeVisible();
     if (person === liked) {
       await like(page, person.name);
-      await expect(page.getByText('You liked ' + liked.name + '.')).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Liked ' + liked.name, exact: true })).toBeDisabled();
     } else {
       await page.getByRole('button', { name: 'Block', exact: true }).click();
       await page.getByRole('dialog').getByRole('button', { name: 'Block ' + blocked.name, exact: true }).click();
@@ -441,9 +444,8 @@ test('a discovery page captured before a like and a block does not bring either 
   await expect(cards).toHaveCount(24);
   await page.getByRole('button', { name: 'Load more' }).click();
   await expect(cards).toHaveCount(48);
-  for (const person of [liked, blocked]) {
-    await expect(page.getByRole('link', { name: 'View profile for ' + person.name, exact: true })).toHaveCount(0);
-  }
+  await expect(page.getByRole('button', { name: 'Liked ' + liked.name, exact: true })).toBeDisabled();
+  await expect(page.getByRole('link', { name: 'View profile for ' + blocked.name, exact: true })).toHaveCount(0);
   await page.route('**/api/likes/*', route => route.fulfill({ status: 404 }), { times: 1 });
   await like(page, 'Milo Murmur');
   await expect(page.getByRole('alert')).toContainText('Milo Murmur is no longer available');
@@ -543,9 +545,8 @@ test('fresh profile detail reconciles a committed like with a lost response', as
     await like(page, 'Reed Harbor');
     await expect(page.getByRole('alert')).toContainText('Could not like Reed Harbor');
     await page.getByRole('link', { name: 'View profile for Reed Harbor' }).click();
-    await expect(page.getByText('You liked Reed Harbor.')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Liked Reed Harbor', exact: true })).toBeDisabled();
     await expect(page.getByRole('alert')).toHaveCount(0);
-    await expect(page.getByRole('button', { name: /like Reed Harbor/i })).toHaveCount(0);
   } finally {
     await other.close();
   }
@@ -582,7 +583,8 @@ test('a delayed like response cannot reopen a match unseen before the other pers
     await signUp(page, origin, 'Fern Grove', 'woman', ['Man']);
     await other.reload();
     await like(other, 'Fern Grove');
-    await expect(other.getByText('You liked Fern Grove.')).toBeVisible();
+    await expect(other.getByRole('button', { name: 'Liked Fern Grove', exact: true })).toBeDisabled();
+    await expect(other.getByRole('button', { name: 'Liked Fern Grove', exact: true })).not.toHaveAttribute('aria-busy', 'true');
 
     const created = Promise.withResolvers();
     const release = Promise.withResolvers();
@@ -602,7 +604,7 @@ test('a delayed like response cannot reopen a match unseen before the other pers
     await (await delayed).finished();
     await expect(page.getByText('Liking Vale Grove…')).toHaveCount(0);
     await expect(page).toHaveURL(/#\/discover$/);
-    await expect(page.getByText('You liked Vale Grove.')).toHaveCount(0);
+    await expect(page.getByRole('link', { name: 'View profile for Vale Grove' })).toHaveCount(0);
     await page.getByRole('link', { name: 'Matches', exact: true }).click();
     await expect(page.getByText('No matches yet.')).toBeVisible();
   } finally {
@@ -619,11 +621,10 @@ test('a grid like cannot close a Quick view opened while the like was pending', 
     await route.fulfill({ response });
   }, { times: 1 });
   await like(page, 'Milo Murmur');
-  await expect(page.getByText('Liking Milo Murmur…')).toBeVisible();
-  const next = page.getByRole('button', { name: /^Quick view for/ }).first();
-  await next.click();
+  await expect(page.getByRole('button', { name: 'Liked Milo Murmur', exact: true })).toHaveAttribute('aria-busy', 'true');
+  await page.getByRole('button', { name: 'Quick view for Otto Orbit', exact: true }).click();
   const dialog = page.getByRole('dialog');
-  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole('heading', { name: /^Otto Orbit,/ })).toBeVisible();
   const delayed = page.waitForResponse(response => response.url().includes('/api/likes/'));
   release.resolve();
   await (await delayed).finished();

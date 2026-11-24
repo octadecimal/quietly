@@ -1,12 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ApiError, errorText, type Profile } from './api';
 import { personPath, RouteLink } from './navigation';
-import { PersonDialog } from './PersonDialog';
+import { LikeAction, PersonDialog } from './PersonDialog';
 import { likePerson, loadDiscovery, loadPerson, refreshMatches, restoreDiscoveryScroll, type useQuietly } from './state';
 import { ErrorNotice, Portrait } from './ui';
 
 export function DiscoverScreen({ state }: { state: ReturnType<typeof useQuietly> }) {
-  const { discovery: { profiles, cursor, loading, error }, likes, lastLiked, hiddenPeople } = state;
+  const { discovery: { profiles, cursor, loading, error }, likes, hiddenPeople } = state;
   const loadingMessage = cursor === undefined ? 'Loading profiles…'
     : loading === 'refresh' ? 'Refreshing profiles…' : 'Loading more profiles…';
   const [status, setStatus] = useState('');
@@ -14,11 +14,9 @@ export function DiscoverScreen({ state }: { state: ReturnType<typeof useQuietly>
   const [quickError, setQuickError] = useState<{ person: Profile; message: string } | null>(null);
   const interaction = useRef(0);
   const bottom = useRef<HTMLDivElement>(null);
-  const visible = profiles.filter(person => !hiddenPeople[person.id]
-    && (!likes[person.id] || likes[person.id].status === 'failed'));
-  const actions = Object.entries(likes).filter(([id, action]) =>
-    !hiddenPeople[id] && (id !== selected?.id || action.status === 'unavailable'));
-  const latestLike = actions.find(([id, action]) => id === lastLiked && action.status === 'liked')?.[1];
+  const visible = profiles.filter(person => !hiddenPeople[person.id] && likes[person.id]?.status !== 'unavailable');
+  const errors = Object.entries(likes).filter(([id, action]) =>
+    action.error && !hiddenPeople[id] && (id !== selected?.id || action.status === 'unavailable'));
 
   useLayoutEffect(restoreDiscoveryScroll, []);
   useEffect(() => {
@@ -63,18 +61,12 @@ export function DiscoverScreen({ state }: { state: ReturnType<typeof useQuietly>
       <h1>Find your kind of company.</h1>
       <p className="muted">Different stories. A few things in common. Take a look around and see who catches your eye.</p>
     </div>
-    {actions.filter(([, action]) => action.status === 'pending').map(([id, action]) =>
-      <p key={id} role="status" className="notice">Liking {action.name}…</p>)}
-    {latestLike && <p role="status" className="notice">You liked {latestLike.name}.</p>}
-    {actions.filter(([, action]) => action.error).map(([id, action]) =>
-      <ErrorNotice key={id} message={action.error ?? ''} />)}
     {status && <p role="status" className="notice">{status}</p>}
     {quickError && <ErrorNotice message={quickError.message} retry={() => void openQuickView(quickError.person)} />}
     {cursor === null && visible.length === 0 && <p className="panel">No profiles to show right now.</p>}
     {!!visible.length && <section className="discover-grid" aria-label="Discover profiles">
       {visible.map(person => {
         const label = `${person.name.split(/\s+/)[0]}, ${person.age}`;
-        const likeLabel = likes[person.id]?.status === 'failed' ? 'Retry like' : 'Like';
         return <article className="profile-card" aria-labelledby={'person-' + person.id} key={person.id}>
           <Portrait profile={person} lazy />
           <div className="card-details">
@@ -89,15 +81,13 @@ export function DiscoverScreen({ state }: { state: ReturnType<typeof useQuietly>
                 <button className="view-link" type="button" aria-label={'Quick view for ' + person.name}
                   onClick={() => void openQuickView(person)}>Quick view</button>
               </div>
-              <button className="button primary like-button" type="button" aria-label={likeLabel + ' ' + person.name}
-                onClick={() => like(person)}>
-                <span aria-hidden="true">♡ </span>{likeLabel}
-              </button>
+              <LikeAction person={person} action={likes[person.id]} run={() => like(person)} />
             </div>
           </div>
         </article>;
       })}
     </section>}
+    {errors.map(([id, action]) => <ErrorNotice key={id} message={action.error ?? ''} />)}
     {visible.some(person => person.isDemo) && <p className="demo-note">
       Demo profiles are fictional. Some auto-match for testing, and others leave your like pending.
     </p>}
