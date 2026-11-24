@@ -15,7 +15,7 @@ Open [Quietly](http://127.0.0.1:4445). The web server proxies API requests and W
 
 Create an account and complete your profile to browse. Quietly seeds 108 fictional demo profiles, including 50 additional men and 50 additional women with broad preferences for discovery testing. Each demo has its own bundled AI-generated portrait, displays a Demo tag, and matches automatically when liked. Their chat saves your messages but never replies. To test mutual likes and live replies, register two compatible accounts in separate browser profiles or an incognito window.
 
-For local testing with disposable data, set `QUIETLY_TEST_ACCOUNT=true` before starting the API. Sign in with username `test` and password `test` to go straight to Discover. The seeded profile and its activity persist across restarts.
+For local testing with disposable data, set `QUIETLY_TEST_ACCOUNT=true` before starting the API. Sign in with username `test` and password `test` to go straight to Discover. The seeded profile and its activity persist across restarts. If an ordinary account already uses `test@quietly.test`, it is preserved; use a fresh disposable data directory to enable the seeded login.
 
 ```sh
 npm run typecheck
