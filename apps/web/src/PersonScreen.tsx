@@ -13,25 +13,41 @@ export function PersonScreen({ id, conversationId, state }: {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [loadError, setLoadError] = useState('');
   const [attempt, setAttempt] = useState(0);
-  const [liked, setLiked] = useState(false);
+  const [liked, setLiked] = useState<boolean | null>(null);
+  const [lookupError, setLookupError] = useState('');
+  const [lookupAttempt, setLookupAttempt] = useState(0);
   const [busy, setBusy] = useState(false);
   const [likeError, setLikeError] = useState('');
   const back = conversationId ? '#/matches/' + conversationId : '#/discover';
 
   useEffect(() => {
     let current = true;
-    setProfile(null);
     setLoadError('');
-    // Discover omits outgoing likes. The detail endpoint still authorizes every profile shown here.
-    void Promise.all([api.person(id), matchId ? null : api.discover()]).then(([{ profile }, discovery]) => {
+    void api.person(id).then(({ profile }) => {
       if (!current) return;
-      setLiked(discovery !== null && !discovery.profiles.some(person => person.id === id));
       setProfile(profile);
     }, error => {
-      if (current) setLoadError(error instanceof ApiError && error.status === 404 ? 'Profile not found.' : errorText(error));
+      if (current) {
+        if (error instanceof ApiError && error.status === 404) setProfile(null);
+        setLoadError(error instanceof ApiError && error.status === 404 ? 'Profile not found.' : errorText(error));
+      }
     });
     return () => { current = false; };
   }, [id, matchId, attempt]);
+
+  useEffect(() => {
+    if (matchId) return;
+    let current = true;
+    setLiked(null);
+    setLookupError('');
+    // Discover omits outgoing likes; its failure must not hide an authorized profile.
+    void api.discover().then(({ profiles }) => {
+      if (current) setLiked(!profiles.some(person => person.id === id));
+    }, error => {
+      if (current) setLookupError(errorText(error));
+    });
+    return () => { current = false; };
+  }, [id, matchId, lookupAttempt]);
 
   async function like() {
     setBusy(true);
@@ -71,9 +87,11 @@ export function PersonScreen({ id, conversationId, state }: {
         <PersonDetails person={profile} />
         <ErrorNotice message={likeError} />
         {!matches && <ErrorNotice message={matchesError} retry={() => void refreshMatches()} />}
+        {!matchId && <ErrorNotice message={lookupError} retry={() => setLookupAttempt(current => current + 1)} />}
         <PersonActions person={profile} modal onBlock={blocked} disabled={busy}>
           {matchId ? <RouteLink className="button primary" href={'#/matches/' + matchId}>Open conversation</RouteLink>
             : !matches ? !matchesError && <p role="status" className="muted">Checking for a match…</p>
+            : liked === null ? !lookupError && <p role="status" className="muted">Checking like status…</p>
             : liked ? <p role="status" className="notice">You liked {profile.name}.</p>
             : <button className="button primary" type="button" aria-label={'Like ' + profile.name}
               onClick={() => void like()} disabled={busy}>Like</button>}

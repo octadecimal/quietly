@@ -6,6 +6,7 @@ import type { Account, HistoryPage, Match, Message, MessageAck, MessageInput } f
 type Connection = 'offline' | 'connecting' | 'online';
 type Pending = { input: MessageInput; error: string };
 interface Thread {
+  draft: string;
   messages: readonly Message[];
   historyEnd: number | null;
   nextBefore: number | null;
@@ -30,6 +31,7 @@ const initial: Quietly = {
   matches: null, matchesError: '', threads: {},
 };
 export const emptyThread: Thread = {
+  draft: '',
   messages: [], historyEnd: null, nextBefore: null, ready: false, loading: false, error: '', readError: '', pending: null,
 };
 const store = hookstate<Quietly>(initial);
@@ -149,6 +151,10 @@ export function finishOnboarding() {
 
 function hasMatch(active: Runtime, id: string) {
   return runtime === active && !active.revoked.has(id) && !!snapshot().matches?.some(match => match.id === id);
+}
+
+export function setMessageDraft(id: string, draft: string) {
+  if (runtime && hasMatch(runtime, id)) updateThread(id, thread => ({ ...thread, draft }));
 }
 
 export async function refreshMatches() {

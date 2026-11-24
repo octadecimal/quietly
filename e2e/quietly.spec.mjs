@@ -106,6 +106,7 @@ test('two accounts match, send live, recover missed chat and unread, and lose ac
     await expect(alice.getByRole('log', { name: 'Messages' }).getByText('Hello from Bob', { exact: true })).toHaveCount(1);
 
     const matchId = new URL(alice.url()).hash.split('/').at(-1);
+    await alice.getByRole('textbox', { name: 'Message', exact: true }).fill('Still thinking about this reply');
     await alice.getByRole('button', { name: 'View profile', exact: true }).click();
     await alice.getByRole('dialog').getByRole('button', { name: 'Report', exact: true }).click();
     await expect(alice.getByLabel('Reason')).toBeFocused();
@@ -115,6 +116,9 @@ test('two accounts match, send live, recover missed chat and unread, and lose ac
     await alice.getByRole('dialog').getByRole('link', { name: 'Open full profile' }).click();
     await expect(alice.getByRole('heading', { name: /^Bob Pebble,/ })).toBeVisible();
     const profileUrl = alice.url();
+    await alice.getByRole('link', { name: 'Back to conversation' }).click();
+    await expect(alice.getByRole('textbox', { name: 'Message', exact: true })).toHaveValue('Still thinking about this reply');
+    await alice.goBack();
     await alice.reload();
     await expect(alice.getByRole('button', { name: 'Like Bob Pebble' })).toHaveCount(0);
     await alice.getByRole('link', { name: 'Back to conversation' }).click();
@@ -178,6 +182,13 @@ test('compact discovery uses four and two columns with demo portraits, mobile ch
     .toBeLessThan((await heading.boundingBox()).x);
   await page.reload();
   await expect(heading).toBeVisible();
+  await page.route('**/api/discovery', route => route.abort(), { times: 1 });
+  await page.reload();
+  await expect(heading).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Report', exact: true })).toBeVisible();
+  await expect(page.getByRole('alert')).toContainText('Unable to reach Quietly.');
+  await page.getByRole('button', { name: 'Try again' }).click();
+  await expect(page.getByRole('button', { name: 'Like Milo Murmur' })).toBeEnabled();
   await page.goBack();
   await expect(grid).toBeVisible();
 
