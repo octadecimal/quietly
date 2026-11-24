@@ -6,6 +6,7 @@ import { createHash, randomBytes, randomUUID, scrypt as derive, timingSafeEqual 
 import { EventEmitter } from 'node:events';
 import { promisify } from 'node:util';
 import type { CookieOptions, Request, Response } from 'express';
+import type { IncomingHttpHeaders } from 'node:http';
 import { CONFIG, type AppConfig } from './config.js';
 import { Database } from './database.js';
 import { ageOn, fields, RateLimit } from './validation.js';
@@ -31,9 +32,18 @@ interface Account {
 
 type AccountRow = Omit<Account, 'profileComplete'> & { complete: number };
 
-function tokenHash(cookie?: string): string | undefined {
-  const token = cookie?.match(/(?:^|;\s*)quietly_session=([\w-]{43})(?:;|$)/)?.[1];
-  return token && createHash('sha256').update(token).digest('hex');
+export const sessionToken = /^[\w-]{43}$/;
+const bearer = /^Bearer ([\w-]{43})$/i;
+const tokenHash = (token: string) => createHash('sha256').update(token).digest('hex');
+
+export function requestToken(headers: IncomingHttpHeaders) {
+  if (headers.authorization !== undefined) {
+    const token = bearer.exec(headers.authorization)?.[1];
+    if (!token) throw new UnauthorizedException('Sign in required');
+    return token;
+  }
+  if (headers['x-quietly-session'] === 'bearer') return undefined;
+  return headers.cookie?.match(/(?:^|;\s*)quietly_session=([\w-]{43})(?:;|$)/)?.[1];
 }
 
 function parseCredentials(body: Record<string, unknown>, registering: boolean) {
@@ -118,7 +128,7 @@ export class Auth {
 
   issue(userId: string): string {
     const token = randomBytes(32).toString('base64url');
-    const hash = createHash('sha256').update(token).digest('hex');
+    const hash = tokenHash(token);
     const now = Date.now();
     this.db.transaction(() => {
       this.db.run('DELETE FROM sessions WHERE expires_at <= ?', now);
@@ -127,24 +137,24 @@ export class Auth {
     return token;
   }
 
-  session(cookie?: string): Session | undefined {
-    const hash = tokenHash(cookie);
-    if (!hash) return undefined;
+  session(token?: string): Session | undefined {
+    if (!token) return undefined;
     return this.db.get<Session>(`
       SELECT token_hash AS tokenHash, user_id AS userId, expires_at AS expiresAt
       FROM sessions WHERE token_hash = ? AND expires_at > ?
-    `, hash, Date.now());
+    `, tokenHash(token), Date.now());
   }
 
-  requireSession(cookie?: string): Session {
-    const session = this.session(cookie);
+  requireSession(token?: string): Session {
+    const session = this.session(token);
     if (!session) throw new UnauthorizedException('Sign in required');
     return session;
   }
 
-  revoke(cookie?: string) {
-    const hash = tokenHash(cookie);
-    if (hash && this.db.run('DELETE FROM sessions WHERE token_hash = ?', hash).changes) {
+  revoke(token?: string) {
+    if (!token) return;
+    const hash = tokenHash(token);
+    if (this.db.run('DELETE FROM sessions WHERE token_hash = ?', hash).changes) {
       this.revocations.emit('session', hash);
     }
   }
@@ -156,7 +166,7 @@ export class SessionGuard implements CanActivate {
 
   canActivate(context: ExecutionContext): boolean {
     const request = context.switchToHttp().getRequest<SignedInRequest>();
-    request.session = this.auth.requireSession(request.headers.cookie);
+    request.session = this.auth.requireSession(requestToken(request.headers));
     return true;
   }
 }
@@ -189,15 +199,16 @@ export class AuthController {
   @Post('logout')
   @HttpCode(204)
   logout(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
-    this.auth.revoke(req.headers.cookie);
-    this.auth.clearCookie(res);
+    this.auth.revoke(requestToken(req.headers));
+    if (req.headers.authorization === undefined) this.auth.clearCookie(res);
   }
 
   private signIn(id: string, req: Request, res: Response) {
     const account = this.auth.account(id);
     if (!account) throw new UnauthorizedException('Invalid email or password');
     const token = this.auth.issue(id);
-    this.auth.revoke(req.headers.cookie);
+    this.auth.revoke(requestToken(req.headers));
+    if (req.headers['x-quietly-session'] === 'bearer') return { account, token };
     this.auth.setCookie(res, token);
     return account;
   }

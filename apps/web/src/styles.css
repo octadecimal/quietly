@@ -201,3 +201,18 @@ dialog::backdrop { background: #342e3766; }
   .view-full { display: none; }
   .thread-header { flex-wrap: wrap; }
 }
+
+.app.android {
+  --quietly-inset-top: var(--safe-area-inset-top, env(safe-area-inset-top, 0px));
+  --quietly-inset-right: var(--safe-area-inset-right, env(safe-area-inset-right, 0px));
+  --quietly-inset-bottom: var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px));
+  --quietly-inset-left: var(--safe-area-inset-left, env(safe-area-inset-left, 0px));
+  border-style: solid;
+  border-width: var(--quietly-inset-top) var(--quietly-inset-right) var(--quietly-inset-bottom) var(--quietly-inset-left);
+  border-color: transparent;
+}
+
+.android dialog {
+  max-height: calc(100% - 32px - var(--quietly-inset-top) - var(--quietly-inset-bottom));
+  inset: var(--quietly-inset-top) var(--quietly-inset-right) var(--quietly-inset-bottom) var(--quietly-inset-left);
+}

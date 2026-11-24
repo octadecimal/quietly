@@ -4,7 +4,7 @@ import {
 } from '@nestjs/common';
 import type { Server as HttpServer } from 'node:http';
 import { Server, type Socket } from 'socket.io';
-import { Auth } from './auth.js';
+import { Auth, requestToken, sessionToken } from './auth.js';
 import { Matching } from './matching.js';
 import { fields, RateLimit, text } from './validation.js';
 
@@ -34,15 +34,31 @@ export class ChatGateway implements OnModuleDestroy {
     matching.changes.on('match', (people, matchId) => this.emitToActive(people, 'matches:changed', { matchId }));
   }
 
-  attach(server: HttpServer, origins: readonly string[]) {
+  attach(server: HttpServer, origins: readonly string[], nativeOrigins: readonly string[]) {
     const io = this.io = new Server(server, {
       transports: ['websocket'],
       maxHttpBufferSize: 16 * 1024,
       serveClient: false,
-      allowRequest: (req, callback) => callback(null, origins.includes(req.headers.origin ?? '')),
+      allowRequest: (req, callback) => {
+        const origin = req.headers.origin ?? '';
+        callback(null, origins.includes(origin) || nativeOrigins.includes(origin));
+      },
     });
     io.use((socket, next) => {
-      next(this.auth.session(socket.request.headers.cookie) ? undefined : new Error('Sign in required'));
+      const { headers } = socket.request;
+      const origin = headers.origin ?? '';
+      const { auth } = socket.handshake;
+      let token: string | undefined;
+      if (headers.authorization === undefined) {
+        if (Object.hasOwn(auth, 'token')) {
+          if (nativeOrigins.includes(origin) && typeof auth.token === 'string' && sessionToken.test(auth.token)) {
+            token = auth.token;
+          }
+        } else if (!nativeOrigins.includes(origin) && origins.includes(origin)) token = requestToken(headers);
+      }
+      if (!this.auth.session(token)) return next(new Error('Sign in required'));
+      socket.data.token = token;
+      next();
     });
     io.on('connection', socket => this.connect(socket));
   }
@@ -60,7 +76,7 @@ export class ChatGateway implements OnModuleDestroy {
       const socket = io.sockets.sockets.get(id);
       if (!socket) continue;
       // The clock can advance past expiry before the disconnect timer runs.
-      if (!this.auth.session(socket.request.headers.cookie)) {
+      if (!this.auth.session(socket.data.token)) {
         socket.disconnect(true);
         continue;
       }
@@ -69,7 +85,7 @@ export class ChatGateway implements OnModuleDestroy {
   }
 
   private connect(socket: Socket) {
-    const session = this.auth.session(socket.request.headers.cookie);
+    const session = this.auth.session(socket.data.token);
     if (!session) {
       socket.disconnect(true);
       return;
@@ -81,7 +97,7 @@ export class ChatGateway implements OnModuleDestroy {
     socket.on('message:send', (input: unknown, ack: unknown) => {
       if (typeof ack !== 'function') return;
       try {
-        const { userId } = this.auth.requireSession(socket.request.headers.cookie);
+        const { userId } = this.auth.requireSession(socket.data.token);
         this.sendLimit.take(userId);
         const body = fields(input, ['matchId', 'clientMessageId', 'text']);
         const matchId = text(body.matchId, 'matchId', 36);

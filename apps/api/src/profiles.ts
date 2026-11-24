@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import sharp from 'sharp';
-import { Auth, SessionGuard, type SignedInRequest } from './auth.js';
+import { Auth, requestToken, SessionGuard, type SignedInRequest } from './auth.js';
 import { CONFIG, type AppConfig } from './config.js';
 import { Database } from './database.js';
 import { ageOn, fields, integer, RateLimit, text } from './validation.js';
@@ -256,7 +256,7 @@ export class ProfilesController {
   async upload(@Req() req: SignedInRequest, @UploadedFile() file?: Express.Multer.File) {
     this.uploadLimit.take(req.session.userId);
     const image = await encodePhoto(file);
-    const session = this.auth.requireSession(req.headers.cookie);
+    const session = this.auth.requireSession(requestToken(req.headers));
     return { photoUrl: this.profiles.setPhoto(session.userId, image) };
   }
 

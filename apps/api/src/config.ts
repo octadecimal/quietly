@@ -1,6 +1,7 @@
 export interface AppConfig {
   dataDir: string;
   origins: string[];
+  nativeOrigins?: string[];
   secureCookies: boolean;
 }
 

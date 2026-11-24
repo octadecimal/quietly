@@ -2,6 +2,7 @@ import { hookstate, useHookstate } from '@hookstate/core';
 import { io, type Socket } from 'socket.io-client';
 import { api, ApiError, errorText, onSessionExpired } from './api';
 import type { Account, HistoryPage, Match, Message, MessageAck, MessageInput } from './api';
+import { androidSocket, forgetAndroidToken, isAndroid, resetAndroidRuntime } from './android';
 
 type Connection = 'offline' | 'connecting' | 'online';
 type Pending = { input: MessageInput; error: string };
@@ -55,6 +56,8 @@ interface Runtime {
 
 let runtime: Runtime | undefined;
 let generation = 0;
+let foreground = true;
+let foregroundChange = 0;
 const snapshot = () => store.get({ noproxy: true });
 const update = (patch: Partial<Quietly>) => store.set(current => ({ ...current, ...patch }));
 
@@ -74,14 +77,22 @@ function stopSession() {
 
 export function setSession(account: Account | null) {
   const identity = stopSession();
-  store.set({ ...initial, account, loadingSession: false, connection: account?.profileComplete ? 'connecting' : 'offline' });
-  if (!account) return;
+  store.set({ ...initial, account, loadingSession: false,
+    connection: account?.profileComplete && foreground ? 'connecting' : 'offline' });
+  if (!account) {
+    if (isAndroid()) forgetAndroidToken();
+    return;
+  }
   onSessionExpired(() => {
     if (generation === identity) setSession(null);
   });
   if (!account.profileComplete) return;
 
-  const socket: Runtime['socket'] = io({ transports: ['websocket'], withCredentials: true, autoConnect: false });
+  const options = { transports: ['websocket'], withCredentials: true, autoConnect: false };
+  const native = isAndroid() ? androidSocket() : undefined;
+  const socket: Runtime['socket'] = native
+    ? io(native.origin, { ...options, withCredentials: false, auth: native.auth })
+    : io(options);
   const active: Runtime = {
     accountId: account.id, socket, matchRequest: 0, activeThread: null, revoked: new Set(),
     historyRequests: new Map(), reads: new Map(),
@@ -96,7 +107,7 @@ export function setSession(account: Account | null) {
   socket.on('disconnect', reason => {
     if (runtime !== active) return;
     update({ connection: 'offline' });
-    if (reason === 'io server disconnect') void verifySession(active);
+    if (reason === 'io server disconnect' && foreground) void verifySession(account.id);
   });
   socket.on('connect_error', error => {
     if (runtime !== active) return;
@@ -109,19 +120,42 @@ export function setSession(account: Account | null) {
   socket.on('message:new', message => {
     if (hasMatch(active, message.matchId)) updateThread(message.matchId, thread => mergeMessages(thread, [message], active.accountId));
   });
-  socket.connect();
-  void refreshMatches();
+  if (foreground) {
+    socket.connect();
+    void refreshMatches();
+  }
 }
 
-async function verifySession(active: Runtime) {
+async function verifySession(accountId: string) {
+  const identity = generation;
+  const visibility = foregroundChange;
+  const stillActive = () => generation === identity && foreground && foregroundChange === visibility;
   try {
     const account = await api.me();
-    if (runtime !== active) return;
-    if (account.id !== active.accountId) setSession(null);
-    else active.socket.connect();
+    if (!stillActive()) return;
+    if (account.id !== accountId) setSession(null);
+    else if (account.profileComplete !== snapshot().account?.profileComplete) setSession(account);
+    else runtime?.socket.connect();
   } catch (error) {
-    if (runtime === active && error instanceof ApiError && error.status === 401) setSession(null);
+    if (!stillActive() || !(error instanceof ApiError)) return;
+    if (error.status === 401) setSession(null);
+    // The socket authenticates again and retries when connectivity returns.
+    else if (error.status === 0 || error.status >= 500) runtime?.socket.connect();
   }
+}
+
+export function setForeground(active: boolean) {
+  if (active === foreground) return;
+  foreground = active;
+  ++foregroundChange;
+  if (!active) {
+    runtime?.socket.disconnect();
+    update({ connection: 'offline' });
+    return;
+  }
+  const account = snapshot().account;
+  if (account) void verifySession(account.id);
+  else if (snapshot().sessionError) void loadSession();
 }
 
 export async function loadSession() {
@@ -139,6 +173,9 @@ export async function loadSession() {
 
 export function disposeSession() {
   stopSession();
+  if (isAndroid()) resetAndroidRuntime();
+  foreground = true;
+  ++foregroundChange;
   store.set(initial);
 }
 

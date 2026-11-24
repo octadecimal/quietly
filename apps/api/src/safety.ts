@@ -51,7 +51,7 @@ export class SafetyController {
     for (const match of closed) {
       this.matches.changes.emit('match', [match.low_id === actor ? match.high_id : match.low_id], match.id);
     }
-    this.auth.clearCookie(res);
+    if (req.headers.authorization === undefined) this.auth.clearCookie(res);
     this.profiles.removeUserPhotos(actor, photo);
   }
 }

@@ -1,10 +1,12 @@
+import { App as AndroidApp } from '@capacitor/app';
 import { useEffect } from 'react';
+import { isAndroid } from './android';
 import { AuthScreen } from './AuthScreen';
 import { DiscoverScreen } from './DiscoverScreen';
 import { MatchesScreen } from './MatchesScreen';
 import { navigate, useRoute } from './navigation';
 import { ProfileScreen } from './ProfileScreen';
-import { disposeSession, loadSession, useQuietly } from './state';
+import { disposeSession, loadSession, setForeground, useQuietly } from './state';
 import { ErrorNotice } from './ui';
 
 const pages = [
@@ -23,16 +25,45 @@ export function App() {
   const canonical = account
     ? account.profileComplete ? matchId ? route : current : '#/onboarding'
     : signup ? '#/signup' : '#/login';
+  const android = isAndroid();
   useEffect(() => {
-    void loadSession();
-    return disposeSession;
-  }, []);
+    if (!android) {
+      void loadSession();
+      return disposeSession;
+    }
+    let closed = false;
+    let stateChanged = false;
+    const activity = AndroidApp.addListener('appStateChange', ({ isActive }) => {
+      stateChanged = true;
+      if (!closed) setForeground(isActive);
+    });
+    const back = AndroidApp.addListener('backButton', () => {
+      if (closed) return;
+      const dialog = document.querySelectorAll('dialog[open]');
+      const route = window.location.hash;
+      if (dialog.length) dialog[dialog.length - 1].dispatchEvent(new Event('cancel', { cancelable: true }));
+      else if (/^#\/matches\/[\w-]+$/.test(route)) navigate('#/matches', true);
+      else if (route === '#/matches' || route === '#/you') navigate('#/discover', true);
+      else if (route === '#/signup') navigate('#/login', true);
+      else void AndroidApp.minimizeApp();
+    });
+    void AndroidApp.getState().then(({ isActive }) => {
+      if (!closed && !stateChanged) setForeground(isActive);
+    }).catch(() => {}).then(() => {
+      if (!closed) void loadSession();
+    });
+    return () => {
+      closed = true;
+      disposeSession();
+      for (const listener of [activity, back]) void listener.then(handle => handle.remove()).catch(() => {});
+    };
+  }, [android]);
   useEffect(() => {
     if (!state.loadingSession && !state.sessionError) navigate(canonical, true);
   }, [canonical, route, state.loadingSession, state.sessionError]);
 
   const unread = state.matches?.reduce((total, match) => total + match.unreadCount, 0) ?? 0;
-  return <div className="app">
+  return <div className={android ? 'app android' : 'app'}>
     <header className="app-header">
       <div className="brand">Quietly<span>.</span><small>Dating for introverts</small></div>
       {account?.profileComplete && <nav aria-label="Main navigation">
@@ -45,7 +76,7 @@ export function App() {
         })}
       </nav>}
     </header>
-    <main>
+    <main key={account?.id}>
       {state.loadingSession ? <p className="intro muted" role="status">Opening Quietly…</p>
         : state.sessionError ? <ErrorNotice message={state.sessionError} retry={() => void loadSession()} />
         : !account ? <AuthScreen key={canonical} signup={signup} />
