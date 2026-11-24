@@ -183,26 +183,30 @@ export class Profiles {
   setPhoto(id: string, image: Buffer) {
     const file = id + '-' + randomUUID() + '.webp';
     const path = join(this.uploads, file);
+    let previous: string | null;
     try {
-      this.db.transaction(() => {
+      previous = this.db.transaction(() => {
         const previous = this.person(id)!.photo;
         writeFileSync(path, image, { flag: 'wx' });
         this.db.run('UPDATE users SET photo = ? WHERE id = ?', file, id);
-        this.removeFile(previous);
+        return previous;
       });
     } catch (error) {
       rmSync(path, { force: true });
       throw error;
     }
+    // Unlink only after commit: rollback must retain the previous photo.
+    this.removeFile(previous);
     return '/api/photos/' + file;
   }
 
   clearPhoto(id: string) {
-    this.db.transaction(() => {
+    const previous = this.db.transaction(() => {
       const previous = this.person(id)!.photo;
       this.db.run('UPDATE users SET photo = NULL WHERE id = ?', id);
-      this.removeFile(previous);
+      return previous;
     });
+    this.removeFile(previous);
   }
 
   removeUserPhotos(id: string, current: string | null) {

@@ -202,6 +202,43 @@ test('photo rejects impostors and oversized files, re-encodes valid images and p
 });
 
 const browse = (api, cookie) => api.request('/discovery', { cookie });
+
+for (const operation of ['replace photo', 'remove photo', 'delete account']) {
+  test('failed commit preserves the existing photo and session: ' + operation, async t => {
+    const api = await fixture(t);
+    const owner = await api.register();
+    await profile(api, owner);
+    const photo = await sharp({ create: { width: 4, height: 4, channels: 3, background: 'plum' } }).png().toBuffer();
+    const original = await api.request('/profile/photo', {
+      method: 'POST', cookie: owner.cookie, body: photoForm(photo),
+    });
+    assert.equal(original.status, 201);
+    api.database.run(`CREATE TABLE commit_failure (
+      user_id TEXT REFERENCES users(id) DEFERRABLE INITIALLY DEFERRED
+    )`);
+    const transaction = api.database.transaction.bind(api.database);
+    const failure = t.mock.method(api.database, 'transaction', work => transaction(() => {
+      const result = work();
+      api.database.run("INSERT INTO commit_failure VALUES ('nonexistent-account')");
+      return result;
+    }));
+    let response;
+    try {
+      response = await api.request(operation === 'delete account' ? '/account' : '/profile/photo', {
+        method: operation === 'replace photo' ? 'POST' : 'DELETE', cookie: owner.cookie,
+        ...(operation === 'replace photo' ? { body: photoForm(photo) } : {}),
+      });
+    } finally {
+      failure.mock.restore();
+    }
+    assert.equal(response.status, 500);
+    assert.equal((await api.request('/auth/me', { cookie: owner.cookie })).status, 200);
+    assert.equal((await api.request('/profile', { cookie: owner.cookie })).body.profile.photoUrl, original.body.photoUrl);
+    assert.equal((await api.request(original.body.photoUrl.slice(4), { cookie: owner.cookie })).status, 200);
+    assert.deepEqual(await readdir(join(api.dataDir, 'uploads')), [original.body.photoUrl.split('/').at(-1)]);
+  });
+}
+
 const like = (api, cookie, userId) => api.request('/likes/' + userId, { method: 'POST', cookie });
 const matches = (api, cookie) => api.request('/matches', { cookie });
 
@@ -384,6 +421,29 @@ test('socket validates origins and sessions on connect and rechecks revocation o
   await refuseConnection(socketFor(t, api, alice.cookie), 'Sign in required');
   assert.deepEqual((await history(api, bob.cookie, matchId)).body, { messages: [], nextBefore: null });
 });
+
+for (const action of ['message', 'unmatch']) {
+  test('expired recipients receive no private socket events: ' + action, async t => {
+    const api = await fixture(t);
+    const { alice, bob } = await pair(api);
+    const matchId = await mutuallyLike(api, alice, bob);
+    const a = await connect(t, api, alice.cookie);
+    const b = await connect(t, api, bob.cookie);
+    const received = [];
+    a.on('message:new', value => received.push(value));
+    a.on('matches:changed', value => received.push(value));
+    // Expire the session before its original disconnect timer would fire.
+    api.database.run('UPDATE sessions SET expires_at = 0 WHERE user_id = ?', alice.id);
+    const disconnected = event(a, 'disconnect');
+    if (action === 'message') {
+      assert.equal((await sendChat(b, matchId, 'expired-recipient', 'Private message')).ok, true);
+    } else {
+      assert.equal((await api.request('/matches/' + matchId, { method: 'DELETE', cookie: bob.cookie })).status, 204);
+    }
+    await disconnected;
+    assert.deepEqual(received, []);
+  });
+}
 
 test('socket chat delivers only to participants, deduplicates, paginates, and persists unread across restart', async t => {
   const api = await fixture(t);

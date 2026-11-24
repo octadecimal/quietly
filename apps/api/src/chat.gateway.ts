@@ -31,7 +31,7 @@ export class ChatGateway implements OnModuleDestroy {
   constructor(private readonly auth: Auth, private readonly matching: Matching) {
     auth.revocations.on('session', hash => this.io?.in(sessionRoom(hash)).disconnectSockets(true));
     auth.revocations.on('user', id => this.io?.in(userRoom(id)).disconnectSockets(true));
-    matching.changes.on('match', (people, matchId) => this.io?.to(people.map(userRoom)).emit('matches:changed', { matchId }));
+    matching.changes.on('match', (people, matchId) => this.emitToActive(people, 'matches:changed', { matchId }));
   }
 
   attach(server: HttpServer, origins: readonly string[]) {
@@ -50,6 +50,22 @@ export class ChatGateway implements OnModuleDestroy {
   onModuleDestroy() {
     this.io?.disconnectSockets(true);
     this.io?.engine.close();
+  }
+
+  private emitToActive(people: string[], event: string, payload: unknown) {
+    const io = this.io;
+    if (!io) return;
+    const recipients = new Set(people.flatMap(id => [...(io.sockets.adapter.rooms.get(userRoom(id)) ?? [])]));
+    for (const id of recipients) {
+      const socket = io.sockets.sockets.get(id);
+      if (!socket) continue;
+      // The clock can advance past expiry before the disconnect timer runs.
+      if (!this.auth.session(socket.request.headers.cookie)) {
+        socket.disconnect(true);
+        continue;
+      }
+      socket.emit(event, payload);
+    }
   }
 
   private connect(socket: Socket) {
@@ -76,7 +92,7 @@ export class ChatGateway implements OnModuleDestroy {
         const { message, duplicate, people } = this.matching.send(userId, matchId, clientMessageId,
           text(body.text, 'Message', 2000));
         if (!duplicate) {
-          this.io?.to(people.map(userRoom)).emit('message:new', message);
+          this.emitToActive(people, 'message:new', message);
           this.matching.changes.emit('match', people, matchId);
         }
         ack({ ok: true, message, duplicate });

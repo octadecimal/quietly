@@ -41,17 +41,17 @@ export class SafetyController {
   @HttpCode(204)
   deleteAccount(@Req() req: SignedInRequest, @Res({ passthrough: true }) res: Response) {
     const actor = req.session.userId;
-    const closed = this.db.transaction(() => {
+    const { closed, photo } = this.db.transaction(() => {
       const matches = this.matches.activeMatches(actor);
       const photo = this.profiles.person(actor)!.photo;
       this.db.run('DELETE FROM users WHERE id = ?', actor);
-      this.profiles.removeUserPhotos(actor, photo);
-      return matches;
+      return { closed: matches, photo };
     });
     this.auth.revocations.emit('user', actor);
     for (const match of closed) {
       this.matches.changes.emit('match', [match.low_id === actor ? match.high_id : match.low_id], match.id);
     }
     this.auth.clearCookie(res);
+    this.profiles.removeUserPhotos(actor, photo);
   }
 }
