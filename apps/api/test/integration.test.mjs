@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash, scryptSync } from 'node:crypto';
-import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { io } from 'socket.io-client';
@@ -13,14 +13,14 @@ const origin = 'http://localhost:5173';
 const password = 'synthetic-passphrase';
 let serial = 0;
 
-async function fixture(t) {
+async function fixture(t, configOverrides = {}) {
   const dataDir = await mkdtemp(join(tmpdir(), 'quietly-test-'));
   const config = { dataDir, origins: [origin], secureCookies: false };
   let app;
   let url;
-  async function restart() {
+  async function restart(overrides = {}) {
     await app?.close();
-    app = await createApp(config);
+    app = await createApp({ ...config, ...configOverrides, ...overrides });
     await app.listen(0, '127.0.0.1');
     url = await app.getUrl();
   }
@@ -120,6 +120,61 @@ test('auth rate limits repeated login attempts', async t => {
   const responses = [];
   for (let attempt = 0; attempt < 11; attempt++) responses.push((await login()).status);
   assert.deepEqual(responses, [...Array(10).fill(401), 429]);
+});
+
+test('the optional test login uses a persistent, complete account and stops working when disabled', async t => {
+  const api = await fixture(t, { testAccount: true });
+  const login = (email, password) => api.request('/auth/login', { method: 'POST', body: { email, password } });
+  assert.equal((await login('test', 'wrong')).status, 401);
+  const signedIn = await login(' TEST ', 'test');
+  assert.equal(signedIn.status, 200, JSON.stringify(signedIn.body));
+  const { id } = signedIn.body;
+  assert.equal(signedIn.body.profileComplete, true);
+  const cookie = signedIn.setCookie.split(';')[0];
+  const ownProfile = (await api.request('/profile', { cookie })).body.profile;
+  assert.equal(ownProfile.isDemo, false);
+  assert.deepEqual(ownProfile.preferredGenders, ['woman', 'man', 'nonbinary', 'other']);
+  assert.deepEqual([ownProfile.minAge, ownProfile.maxAge], [18, 100]);
+
+  const storedHash = () => api.database.get('SELECT password_hash AS hash FROM users WHERE id = ?', id).hash;
+  const originalHash = storedHash();
+  const [salt, hash] = originalHash.split(':');
+  assert.match(salt, /^[0-9a-f]{32}$/);
+  assert.equal(scryptSync('test', Buffer.from(salt, 'hex'), 64).toString('hex'), hash);
+  assert.equal((await api.request('/profile', { method: 'PATCH', cookie, body: { name: 'Renamed' } })).status, 200);
+  const liked = await api.request('/likes/demo-fern-fable', { method: 'POST', cookie });
+  assert.equal(liked.status, 200);
+  assert.ok(liked.body.match);
+
+  await api.restart();
+  assert.equal((await login('test', 'test')).body.id, id);
+  assert.equal((await api.request('/profile', { cookie })).body.profile.name, 'Renamed');
+  assert.equal((await api.request('/matches', { cookie })).body.matches[0].id, liked.body.match.id);
+  assert.equal(storedHash(), originalHash);
+
+  await api.restart({ testAccount: false });
+  assert.equal((await login('test', 'test')).status, 401);
+  assert.equal((await login(signedIn.body.email, 'test')).status, 401);
+  assert.equal((await api.request('/auth/me', { cookie })).status, 401);
+  assert.equal((await api.request('/profile', { cookie })).status, 401);
+});
+
+test('test seeding preserves an ordinary account using the test seed email', async t => {
+  const api = await fixture(t);
+  assert.equal(api.database.get('SELECT COUNT(*) AS count FROM users WHERE is_demo = 0').count, 0);
+  const credentials = { email: 'test@quietly.test', dateOfBirth: '1997-04-05', isIntrovert: true };
+  const register = overrides => api.request('/auth/register', {
+    method: 'POST', body: { ...credentials, password, ...overrides },
+  });
+  const ordinary = await register();
+  assert.equal(ordinary.status, 201);
+
+  await api.restart({ testAccount: true });
+  assert.equal((await register({ email: 'test' })).status, 400);
+  assert.equal((await register({ email: 'another@example.test', password: 'test' })).status, 400);
+  const login = email => api.request('/auth/login', { method: 'POST', body: { email, password } });
+  assert.equal((await login('test')).status, 401);
+  assert.equal((await login(credentials.email)).body.id, ordinary.body.id);
 });
 
 const completeProfile = {
@@ -305,35 +360,82 @@ test('liking requires a compatible profile and concurrent or repeated likes crea
   }
 });
 
-test('eight labeled demos seed idempotently, never log in and match only after a like', async t => {
+test('108 labeled demos seed idempotently with distinct bundled portraits and broad discovery', async t => {
   const api = await fixture(t);
-  const user = await api.register();
-  await profile(api, user, { gender: 'woman', preferredGenders: ['woman', 'man', 'nonbinary', 'other'],
-    minAge: 18, maxAge: 100 });
-  const original = api.database.all('SELECT id, email, password_hash, photo, profile FROM users WHERE is_demo = 1 ORDER BY id');
-  assert.equal(original.length, 8);
-  for (const row of original) {
+  const demoRows = api.database.all('SELECT id, email, password_hash, photo, profile FROM users WHERE is_demo = 1');
+  assert.equal(demoRows.length, 108);
+  const portraits = new URL('../../web/public/demo/', import.meta.url);
+  const originals = (await readdir(portraits)).filter(asset => asset.endsWith('.png'));
+  assert.equal(originals.length, 8);
+  const originalIds = new Set(originals.map(asset => 'demo-' + asset.slice(0, -4)));
+  assert.equal(new Set(demoRows.map(row => new URL(row.photo, 'https://example.test').pathname)).size, 108);
+  const portraitHashes = new Set();
+  const genders = { man: 0, woman: 0 };
+  for (const row of demoRows) {
     assert.equal(row.email, null);
     assert.equal(row.password_hash, null);
-    assert.match(row.photo, /^\/demo\/[a-z-]+\.png$/);
+    assert.match(row.photo, /^\/demo\/[a-z-]+\.(?:png|webp)$/);
+    const file = await readFile(new URL(row.photo.slice('/demo/'.length), portraits));
+    assert.equal((await sharp(file).metadata()).format, row.photo.split('.').at(-1));
+    portraitHashes.add(createHash('sha256').update(file).digest('hex'));
+    if (!originalIds.has(row.id)) genders[JSON.parse(row.profile).gender]++;
   }
-  const demo = (await browse(api, user.cookie)).body.profiles.find(person => person.isDemo);
+  assert.equal(portraitHashes.size, 108);
+  assert.deepEqual(genders, { man: 50, woman: 50 });
+  for (const asset of originals) {
+    const id = 'demo-' + asset.slice(0, -4);
+    assert.equal(demoRows.find(row => row.id === id)?.photo, '/demo/' + asset);
+  }
+
+  const woman = await api.register();
+  const man = await api.register();
+  await profile(api, woman, { name: 'Edited account', minAge: 18, maxAge: 100 });
+  await profile(api, man, { gender: 'man', preferredGenders: ['woman'], minAge: 18, maxAge: 100 });
+  const discoveredMen = await browse(api, woman.cookie);
+  const discoveredWomen = await browse(api, man.cookie);
+  for (const [result, gender] of [[discoveredMen, 'man'], [discoveredWomen, 'woman']]) {
+    assert.equal(result.status, 200);
+    const candidates = result.body.profiles.filter(person => person.isDemo && !originalIds.has(person.id));
+    assert.equal(candidates.length, 50);
+    assert.ok(candidates.every(person => person.gender === gender));
+  }
+
+  const demo = discoveredMen.body.profiles.find(person => person.isDemo && !originalIds.has(person.id));
   assert.ok(demo);
-  assert.deepEqual((await matches(api, user.cookie)).body, { matches: [] });
+  assert.deepEqual((await matches(api, woman.cookie)).body, { matches: [] });
   assert.equal((await api.request('/auth/login', { method: 'POST',
     body: { email: demo.id + '@example.test', password } })).status, 401);
-  const matched = await like(api, user.cookie, demo.id);
+  const matched = await like(api, woman.cookie, demo.id);
   assert.equal(matched.status, 200);
   assert.equal(matched.body.match.isDemo, true);
   assert.equal(matched.body.match.other.isDemo, true);
 
-  api.database.run("UPDATE users SET profile = json_set(profile, '$.city', 'Operator edit') WHERE id = ?", demo.id);
+  api.database.run("UPDATE users SET profile = json_set(profile, '$.city', 'Operator edit') WHERE id IN (?, ?)",
+    demo.id, 'demo-milo-murmur');
+  const accounts = () => api.database.all('SELECT * FROM users ORDER BY id');
+  const beforeRestart = accounts();
   await api.restart();
-  assert.equal(api.database.get('SELECT COUNT(*) AS count FROM users WHERE is_demo = 1').count, 8);
-  const stored = (await matches(api, user.cookie)).body.matches;
+  assert.deepEqual(accounts(), beforeRestart);
+  const stored = (await matches(api, woman.cookie)).body.matches;
   assert.equal(stored.length, 1);
   assert.equal(stored[0].id, matched.body.match.id);
   assert.equal(stored[0].other.city, 'Operator edit');
+});
+
+test('startup replaces shared demo portraits and preserves operator edits', async t => {
+  const api = await fixture(t);
+  const id = 'demo-seeded-adrian-aster';
+  const editedId = 'demo-seeded-ada-alden';
+  api.database.run(`UPDATE users SET photo = ?, profile = json_set(profile, '$.city', 'Operator edit')
+    WHERE id = ?`, '/demo/milo-murmur.png#seeded-adrian-aster', id);
+  api.database.run('UPDATE users SET photo = NULL WHERE id = ?', editedId);
+
+  await api.restart();
+
+  const find = userId => ({ ...api.database.get(`SELECT photo, json_extract(profile, '$.city') AS city
+    FROM users WHERE id = ?`, userId) });
+  assert.deepEqual(find(id), { photo: '/demo/seeded-adrian-aster.webp', city: 'Operator edit' });
+  assert.equal(find(editedId).photo, null);
 });
 
 function socketFor(t, api, cookie, requestOrigin = origin, transports = ['websocket']) {

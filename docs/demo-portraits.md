@@ -2,6 +2,12 @@
 
 Created with the built-in image-generation tool for fictional adult demo profiles. These are not photographs of real members. All demo profiles must retain their visible Demo labels. Original generated images retained in the Codex image output directory.
 
+## Additional demo portraits
+
+The 50 additional men and 50 additional women each have an individually generated portrait. The bundled files are square WebP images named `seeded-<name-slug>.webp`.
+
+The built-in image generation prompts asked for one fictional adult matching each profile's gender and approximate age, with varied features, hair, clothing and everyday settings. Each prompt specified a centered candid head-and-shoulders photograph in natural light, with realistic skin texture and room for a card crop. Prompts excluded text, logos, watermarks and resemblance to any specific real person.
+
 ## milo-murmur.png
 
 Use case: photorealistic-natural. Asset type: fictional adult dating-app demo profile portrait for Quietly. Create one square natural candid head-and-shoulders photograph of an entirely fictional adult man about 28, warm medium-brown skin, short curly dark hair, subtle round glasses, relaxed smile, casual cream sweater in a softly blurred bookshop. Soft natural window light, realistic skin texture, approachable unpolished everyday appearance. Center face in upper-middle, enough space around head for a compact card crop. Only one person. No words, logos, watermarks or UI. No resemblance to a specific real person.

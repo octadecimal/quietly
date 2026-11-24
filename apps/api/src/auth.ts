@@ -6,7 +6,7 @@ import { createHash, randomBytes, randomUUID, scrypt as derive, timingSafeEqual 
 import { EventEmitter } from 'node:events';
 import { promisify } from 'node:util';
 import type { CookieOptions, Request, Response } from 'express';
-import { CONFIG, type AppConfig } from './config.js';
+import { CONFIG, TEST_ACCOUNT, type AppConfig } from './config.js';
 import { Database } from './database.js';
 import { ageOn, fields, RateLimit } from './validation.js';
 
@@ -36,18 +36,25 @@ function tokenHash(cookie?: string): string | undefined {
   return token && createHash('sha256').update(token).digest('hex');
 }
 
-function parseCredentials(body: Record<string, unknown>, registering: boolean) {
+function parseCredentials(body: Record<string, unknown>, registering: boolean, allowTestAlias = false) {
   const email = typeof body.email === 'string' && body.email.length <= 254
     ? body.email.trim().toLowerCase()
     : '';
   const password = body.password;
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
+  const validIdentifier = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || (allowTestAlias && email === 'test');
+  if (!validIdentifier ||
       typeof password !== 'string' || Buffer.byteLength(password) > 128 ||
       password.length < (registering ? 10 : 1)) {
     if (!registering) throw new UnauthorizedException('Invalid email or password');
     throw new BadRequestException('Use a valid email and a password of at least 10 characters and at most 128 bytes');
   }
   return { email, password };
+}
+
+export async function hashPassword(password: string): Promise<string> {
+  const salt = randomBytes(16);
+  const hash = await scrypt(password, salt, 64) as Buffer;
+  return `${salt.toString('hex')}:${hash.toString('hex')}`;
 }
 
 function adultDate(value: unknown): string {
@@ -64,7 +71,7 @@ export class Auth {
 
   private readonly cookie: CookieOptions;
 
-  constructor(private readonly db: Database, @Inject(CONFIG) config: AppConfig) {
+  constructor(private readonly db: Database, @Inject(CONFIG) private readonly config: AppConfig) {
     this.cookie = { httpOnly: true, sameSite: 'lax', secure: config.secureCookies, path: '/' };
   }
 
@@ -82,34 +89,37 @@ export class Auth {
     const date = adultDate(body.dateOfBirth);
     if (body.isIntrovert !== true) throw new BadRequestException('Introvert self-identification is required');
 
-    const salt = randomBytes(16);
-    const hash = await scrypt(password, salt, 64) as Buffer;
+    const hash = await hashPassword(password);
     const id = randomUUID();
     const result = this.db.run(`
       INSERT INTO users (id, email, password_hash, date_of_birth) VALUES (?, ?, ?, ?)
       ON CONFLICT(email) DO NOTHING
-    `, id, email, `${salt.toString('hex')}:${hash.toString('hex')}`, date);
+    `, id, email, hash, date);
     if (!result.changes) throw new ConflictException('Email already registered');
     return id;
   }
 
   async login(input: unknown) {
     const body = fields(input, ['email', 'password']);
-    const { email, password } = parseCredentials(body, false);
+    const { email, password } = parseCredentials(body, false, this.config.testAccount);
+    const isTestAlias = email === 'test';
     const row = this.db.get<{ id: string; hash: string }>(
-      'SELECT id, password_hash AS hash FROM users WHERE email = ? AND is_demo = 0', email,
+      'SELECT id, password_hash AS hash FROM users WHERE email = ? AND is_demo = 0',
+      isTestAlias ? TEST_ACCOUNT.email : email,
     );
     const stored = row?.hash.split(':');
     const salt = stored ? Buffer.from(stored[0], 'hex') : dummySalt;
     const expected = stored ? Buffer.from(stored[1], 'hex') : Buffer.alloc(64);
     const candidate = await scrypt(password, salt, 64) as Buffer;
-    if (!timingSafeEqual(candidate, expected) || !row || !this.account(row.id)) {
+    if (!timingSafeEqual(candidate, expected) || !row ||
+        (isTestAlias && row.id !== TEST_ACCOUNT.id) || !this.account(row.id)) {
       throw new UnauthorizedException('Invalid email or password');
     }
     return row.id;
   }
 
   account(userId: string): Account | undefined {
+    if (!this.config.testAccount && userId === TEST_ACCOUNT.id) return undefined;
     const row = this.db.get<AccountRow>(
       'SELECT id, email, profile IS NOT NULL AS complete FROM users WHERE id = ? AND is_demo = 0', userId,
     );
@@ -130,10 +140,12 @@ export class Auth {
   session(cookie?: string): Session | undefined {
     const hash = tokenHash(cookie);
     if (!hash) return undefined;
-    return this.db.get<Session>(`
+    const session = this.db.get<Session>(`
       SELECT token_hash AS tokenHash, user_id AS userId, expires_at AS expiresAt
       FROM sessions WHERE token_hash = ? AND expires_at > ?
     `, hash, Date.now());
+    if (!this.config.testAccount && session?.userId === TEST_ACCOUNT.id) return undefined;
+    return session;
   }
 
   requireSession(cookie?: string): Session {

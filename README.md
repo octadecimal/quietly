@@ -13,7 +13,9 @@ npm run dev
 
 Open [Quietly](http://127.0.0.1:4445). The web server proxies API requests and WebSockets to the API on `127.0.0.1:3000`. Check [API health](http://127.0.0.1:3000/api/health). `npm run dev` builds and starts the API alongside Vite; restart it after backend edits. For an existing production build, use `npm start`. Stop both processes with Ctrl+C.
 
-Create an account and complete your profile to browse. Demo profiles have fictional names and AI-generated portraits, display a Demo tag, and match automatically when liked. Their chat saves your messages but never replies. To test mutual likes and live replies, register two compatible accounts in separate browser profiles or an incognito window.
+Create an account and complete your profile to browse. Quietly seeds 108 fictional demo profiles, including 50 additional men and 50 additional women with broad preferences for discovery testing. Each demo has its own bundled AI-generated portrait, displays a Demo tag, and matches automatically when liked. Their chat saves your messages but never replies. To test mutual likes and live replies, register two compatible accounts in separate browser profiles or an incognito window.
+
+For local testing with disposable data, set `QUIETLY_TEST_ACCOUNT=true` before starting the API. Sign in with username `test` and password `test` to go straight to Discover. The seeded profile and its activity persist across restarts. If an ordinary account already uses `test@quietly.test`, it is preserved; use a fresh disposable data directory to enable the seeded login.
 
 ```sh
 npm run typecheck
@@ -32,8 +34,9 @@ Integration and browser tests start loopback servers with disposable SQLite and 
 | `QUIETLY_DATA_DIR` | Repository-root `.quietly/`. Holds `quietly.sqlite`, SQLite WAL sidecars if present, and `uploads/`. Use an absolute path to place data elsewhere. |
 | `QUIETLY_ORIGINS` | Comma-separated exact origins. Defaults to both `http://localhost` and `http://127.0.0.1` on the API port and port 4445. The frontend dev proxy should forward `/api` and the WebSocket upgrade on `/socket.io`. |
 | `QUIETLY_SECURE_COOKIES` | Set to `true` only when accessing the API over HTTPS. The local HTTP default is `false`. |
+| `QUIETLY_TEST_ACCOUNT` | Defaults to `false`. Set to `true` to enable the reusable test account on a disposable local instance. When disabled, its sign-in and existing sessions are rejected. |
 
-The backend uses one local process per data directory. SQLite opens schema version 1 and seeds demos on startup. Existing seed rows keep their data. Reports can be reviewed locally with a SQLite client, for example:
+The backend uses one local process per data directory. SQLite opens schema version 1 and seeds demos on startup. Existing seed rows keep their data, with the earlier shared demo portrait URLs upgraded to individual portraits. Reports can be reviewed locally with a SQLite client, for example:
 
 ```sh
 sqlite3 -readonly .quietly/quietly.sqlite "SELECT id, reporter_id, target_id, reason, created_at FROM reports ORDER BY id DESC;"
@@ -53,7 +56,7 @@ Except health, register, login and logout, all routes require a session. Error b
 | --- | --- | --- |
 | `GET /health` | — | 200 `{ status: "ok" }` |
 | `POST /auth/register` | `{ email, password, dateOfBirth, isIntrovert: true }` | 201 `Account` and session cookie. 409 for duplicate email. |
-| `POST /auth/login` | `{ email, password }` | 200 `Account` and session cookie. 401 for invalid credentials. |
+| `POST /auth/login` | `{ email, password }`. The opt-in test account accepts `test` in the `email` field. | 200 `Account` and session cookie. 401 for invalid credentials. |
 | `GET /auth/me` | — | 200 `Account` |
 | `POST /auth/logout` | — | 204, clears the cookie and disconnects sockets on that session. |
 | `GET /profile` | — | 200 `{ profile: OwnProfile \| null }`. Profile is null until the first complete save. |
@@ -127,7 +130,7 @@ interface Message {
 
 The timestamps are ISO 8601 UTC strings. Match IDs are UUIDs. User IDs are opaque strings. Messages use increasing integer IDs. Reading history leaves unread counts unchanged until the read request; a lower read watermark cannot undo an existing read. Closed matches disappear from both users’ lists, and both lose history and send access.
 
-All eight demo profiles are labeled with `isDemo: true`. Demo participants have no credentials and send no messages. The expected portrait filenames are `fern-fable.png`, `milo-murmur.png`, `quill-quartz.png`, `juniper-jot.png`, `otto-orbit.png`, `bixie-birch.png`, `pippin-pause.png` and `lark-lantern.png`.
+All demo profiles are labeled with `isDemo: true`. Demo participants have no credentials and send no messages. The original eight portraits use `.png` filenames. Each additional demo uses a `.webp` filename based on its seed ID.
 
 ### Socket.IO
 
