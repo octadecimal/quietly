@@ -10,6 +10,10 @@ export function useRoute() {
   return useSyncExternalStore(subscribe, hash);
 }
 
+export function personPath(id: string, conversationId?: string) {
+  return '#/people/' + encodeURIComponent(id) + (conversationId ? '?from=' + encodeURIComponent(conversationId) : '');
+}
+
 export function navigate(to: string, replace = false) {
   if (hash() === to) return;
   if (replace) window.history.replaceState(null, '', to);

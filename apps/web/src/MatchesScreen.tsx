@@ -3,7 +3,7 @@ import { api, type Account, type Match } from './api';
 import { navigate } from './navigation';
 import { PersonDialog } from './PersonDialog';
 import { discardMessage, emptyThread, forgetMatch, markThreadRead, refreshMatches, reloadThread,
-  retryMessage, sendMessage, type useQuietly, watchThread } from './state';
+  retryMessage, sendMessage, setMessageDraft, type useQuietly, watchThread } from './state';
 import { ConfirmDialog, ErrorNotice, Portrait } from './ui';
 
 type QuietlyState = ReturnType<typeof useQuietly>;
@@ -47,13 +47,13 @@ export function MatchesScreen({ matchId, state, account }: {
 function Thread({ match, accountId, connection, thread }: {
   match: Match; accountId: string; connection: QuietlyState['connection']; thread: typeof emptyThread;
 }) {
-  const [draft, setDraft] = useState('');
   const [open, setOpen] = useState<'profile' | 'unmatch' | null>(null);
   const log = useRef<HTMLDivElement>(null);
   const previous = useRef({ lastId: 0, firstId: 0, height: 0 });
   const nearBottom = useRef(true);
   const { id, other } = match;
-  const { messages } = thread;
+  const { messages, draft } = thread;
+  const setDraft = (value: string) => setMessageDraft(id, value);
   const incoming = messages.findLast(message => message.senderId !== accountId)?.id;
   const firstId = messages[0]?.id ?? 0;
   const lastId = messages.at(-1)?.id ?? 0;
@@ -132,7 +132,7 @@ function Thread({ match, accountId, connection, thread }: {
         onChange={event => setDraft(event.target.value)} />
       <button className="button primary" disabled={connection !== 'online' || !!thread.pending || !draft.trim()}>Send</button>
     </form>
-    {open === 'profile' && <PersonDialog person={other} close={() => setOpen(null)} onBlock={closed} />}
+    {open === 'profile' && <PersonDialog person={other} conversationId={id} close={() => setOpen(null)} onBlock={closed} />}
     {open === 'unmatch' && <ConfirmDialog title={`Unmatch ${other.name}?`} detail="This closes the conversation for both of you."
       confirmLabel={'Unmatch ' + other.name} cancelLabel="Keep match" close={() => setOpen(null)} confirm={async () => {
         await api.unmatch(id);

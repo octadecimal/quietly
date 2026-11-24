@@ -3,6 +3,7 @@ import { AuthScreen } from './AuthScreen';
 import { DiscoverScreen } from './DiscoverScreen';
 import { MatchesScreen } from './MatchesScreen';
 import { navigate, useRoute } from './navigation';
+import { PersonScreen } from './PersonScreen';
 import { ProfileScreen } from './ProfileScreen';
 import { disposeSession, loadSession, useQuietly } from './state';
 import { ErrorNotice } from './ui';
@@ -19,9 +20,10 @@ export function App() {
   const account = state.account;
   const signup = !account && route === '#/signup';
   const matchId = /^#\/matches\/([\w-]+)$/.exec(route)?.[1];
-  const current = matchId ? '#/matches' : pages.find(([path]) => path === route)?.[0] ?? '#/discover';
+  const [, personId, conversationId] = /^#\/people\/([\w-]+)(?:\?from=([\w-]+))?$/.exec(route) ?? [];
+  const current = matchId || conversationId ? '#/matches' : pages.find(([path]) => path === route)?.[0] ?? '#/discover';
   const canonical = account
-    ? account.profileComplete ? matchId ? route : current : '#/onboarding'
+    ? account.profileComplete ? (matchId || personId ? route : current) : '#/onboarding'
     : signup ? '#/signup' : '#/login';
   useEffect(() => {
     void loadSession();
@@ -50,6 +52,7 @@ export function App() {
         : state.sessionError ? <ErrorNotice message={state.sessionError} retry={() => void loadSession()} />
         : !account ? <AuthScreen key={canonical} signup={signup} />
         : !account.profileComplete ? <ProfileScreen key="onboarding" account={account} onboarding />
+        : personId ? <PersonScreen key={account.id + route} id={personId} conversationId={conversationId} state={state} />
         : current === '#/you' ? <ProfileScreen account={account} onboarding={false} />
         : current === '#/matches' ? <MatchesScreen matchId={matchId} state={state} account={account} />
         : <DiscoverScreen />}

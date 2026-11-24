@@ -119,18 +119,13 @@ function ProfileForm({ initial, onboarding }: { initial: OwnProfile | null; onbo
     </div>
     <label>Bio<textarea value={draft.bio} onChange={event => set('bio', event.target.value)} maxLength={500} rows={3}
       placeholder="A little about you (optional)" /></label>
-    <details className="optional-prompts">
-      <summary>Optional prompts</summary>
-      <div className="form-stack">
-        <label>Ideal weekend<textarea rows={2} maxLength={300} value={draft.idealWeekend}
-          onChange={event => set('idealWeekend', event.target.value)} /></label>
-        <label>Interests<input value={draft.interests} onChange={event => set('interests', event.target.value)} maxLength={318}
-          aria-describedby="interests-help" placeholder="Books, Tea, Walking" /></label>
-        <p id="interests-help" className="small muted">Separate up to 10 interests with commas.</p>
-        <label>Relationship intent<input value={draft.relationshipIntent} maxLength={120}
-          onChange={event => set('relationshipIntent', event.target.value)} /></label>
-      </div>
-    </details>
+    <label>Ideal weekend (optional)<textarea rows={2} maxLength={300} value={draft.idealWeekend}
+      onChange={event => set('idealWeekend', event.target.value)} /></label>
+    <label>Interests (optional)<input value={draft.interests} onChange={event => set('interests', event.target.value)} maxLength={318}
+      aria-describedby="interests-help" placeholder="Books, Tea, Walking" /></label>
+    <p id="interests-help" className="small muted">Separate up to 10 interests with commas.</p>
+    <label>Relationship intent (optional)<input value={draft.relationshipIntent} maxLength={120}
+      onChange={event => set('relationshipIntent', event.target.value)} /></label>
     <ErrorNotice message={error} />
     {notice && <p role="status">{notice}</p>}
     <button className="button primary self-start" disabled={busy}>{busy ? 'Saving…' : onboarding ? 'Save and discover' : 'Save profile'}</button>

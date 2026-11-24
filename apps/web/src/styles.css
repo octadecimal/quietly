@@ -77,8 +77,10 @@ p { line-height: 1.55; overflow-wrap: anywhere; }
 }
 .card-details .chips { min-height: 25px; align-content: start; margin: 9px 0 7px; }
 .card-actions { display: flex; justify-content: space-between; align-items: center; gap: 4px; margin-top: auto; }
+.profile-links { display: grid; justify-items: start; min-width: 0; }
 .view-link {
-  min-height: 36px; padding: 4px 0; color: var(--primary); text-align: left; font-size: .78rem; font-weight: 600;
+  display: flex; align-items: center; min-height: 26px; padding: 4px 0;
+  color: var(--primary); text-align: left; font-size: .78rem; font-weight: 600;
 }
 .view-link:hover { text-decoration: underline; }
 .like-button { white-space: nowrap; }
@@ -104,10 +106,8 @@ fieldset { min-width: 0; margin: 0; padding: 8px 12px; border: 1px solid var(--b
 legend { padding-inline: 4px; font-size: .875rem; font-weight: 600; }
 .check-row, .dialog-actions, .thread-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .check-row { column-gap: 18px; }
-.optional-prompts { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; }
-.optional-prompts summary { cursor: pointer; color: var(--primary); font-size: .875rem; font-weight: 600; }
 .auth-switch { margin-top: 15px; font-size: .875rem; }
-.auth-switch a, .back-link { color: var(--primary); font-weight: 600; text-decoration: underline; text-underline-offset: .15em; }
+.auth-switch a, .back-link, .person-back { color: var(--primary); font-weight: 600; text-decoration: underline; text-underline-offset: .15em; }
 .account-controls { display: grid; gap: 10px; border-top: 1px solid var(--border); margin-top: 20px; padding-top: 17px; }
 .own-portrait { width: 100px; height: 100px; border-radius: 12px; object-fit: cover; }
 .button {
@@ -134,7 +134,12 @@ dialog {
 dialog::backdrop { background: #342e3766; }
 .dialog-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
 .dialog-actions { margin-top: 12px; }
-.person-summary .portrait { height: 160px; border-radius: 12px; margin-bottom: 7px; }
+.person-page { margin-top: 20px; }
+.person-back { display: inline-block; margin-bottom: 12px; font-size: .875rem; }
+.person-layout { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 24px; }
+.person-portrait .portrait { height: auto; min-height: 110px; border-radius: 12px; margin-bottom: 7px; }
+.person-portrait .portrait img { height: auto; max-height: min(65vh, 620px); object-fit: contain; }
+.person-layout h1 { margin-bottom: 7px; }
 .person-prompts { display: grid; gap: 10px; margin-block: 12px; }
 .person-prompts dt { margin-bottom: 3px; color: var(--primary); font-size: .875rem; font-weight: 600; }
 .person-prompts dd { overflow-wrap: anywhere; white-space: pre-wrap; }
@@ -175,6 +180,7 @@ dialog::backdrop { background: #342e3766; }
 
 @media (max-width: 700px) {
   .app { padding-inline: 16px; }
+  .person-layout { grid-template-columns: minmax(0, 1fr); gap: 12px; }
   .matches-layout { grid-template-columns: minmax(0, 1fr); }
   .thread-open .match-list, .thread-placeholder { display: none; }
   .back-link { display: block; align-self: flex-start; font-size: .8rem; }
@@ -198,6 +204,5 @@ dialog::backdrop { background: #342e3766; }
 
 @media (max-width: 340px) {
   .app { padding-inline: 11px; }
-  .view-full { display: none; }
   .thread-header { flex-wrap: wrap; }
 }

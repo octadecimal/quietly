@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import { api, errorText, type Profile } from './api';
-import { navigate } from './navigation';
+import { navigate, personPath, RouteLink } from './navigation';
 import { PersonDialog } from './PersonDialog';
-import { rememberMatch } from './state';
+import { refreshMatches, rememberMatch } from './state';
 import { ErrorNotice, Portrait } from './ui';
 
 export function DiscoverScreen() {
@@ -38,7 +38,7 @@ export function DiscoverScreen() {
       remove(person);
       if (match) {
         rememberMatch(match);
-        navigate('#/matches/' + match.id);
+        if (window.location.hash === '#/discover') navigate('#/matches/' + match.id);
       } else setStatus(`You liked ${person.name}.`);
     } catch (error) {
       setActionError(errorText(error));
@@ -67,8 +67,13 @@ export function DiscoverScreen() {
             <p className="city">{person.city}</p>
             <div className="chips">{person.interests.slice(0, 2).map((interest, index) => <span key={index}>{interest}</span>)}</div>
             <div className="card-actions">
-              <button className="view-link" type="button" aria-label={'View profile for ' + person.name}
-                onClick={() => { setActionError(''); setSelected(person); }}>View <span className="view-full">profile </span><span aria-hidden="true">↗</span></button>
+              <div className="profile-links">
+                <RouteLink className="view-link" href={personPath(person.id)} aria-label={'View profile for ' + person.name}>
+                  View profile
+                </RouteLink>
+                <button className="view-link" type="button" aria-label={'Quick view for ' + person.name}
+                  disabled={busy} onClick={() => { setActionError(''); setSelected(person); }}>Quick view</button>
+              </div>
               <button className="button primary like-button" type="button" aria-label={'Like ' + person.name}
                 disabled={busy} onClick={() => void like(person)}><span aria-hidden="true">♡ </span>Like</button>
             </div>
@@ -80,6 +85,7 @@ export function DiscoverScreen() {
     {selected && <PersonDialog person={selected} close={() => setSelected(null)} onBlock={() => {
       remove(selected);
       setStatus(`${selected.name} was blocked.`);
+      void refreshMatches();
     }} like={{ run: () => void like(selected), busy, error: actionError }} />}
   </>;
 }
