@@ -121,6 +121,7 @@ export const api = {
   ),
   person: (id: string) => request<{ profile: Profile; liked: boolean }>('/discovery/' + person(id)),
   like: (id: string) => request<{ match: Match | null }>('/likes/' + person(id), 'POST'),
+  unlike: (id: string) => request<{ match: Match | null }>('/likes/' + person(id), 'DELETE'),
   matches: () => request<{ matches: Match[] }>('/matches'),
   history: (id: string, before?: number) => request<HistoryPage>(
     matchPath(id) + '/messages' + (before === undefined ? '' : '?before=' + before),

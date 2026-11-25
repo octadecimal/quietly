@@ -70,9 +70,9 @@ test('two accounts match, send live, recover missed chat and unread, and lose ac
       await expect(alice.getByText(text, { exact: true })).toBeVisible();
     }
     await like(alice, 'Bob Pebble');
-    await expect(alice.getByRole('button', { name: 'Liked Bob Pebble', exact: true })).toBeDisabled();
+    await expect(alice.getByRole('button', { name: 'Liked Bob Pebble', exact: true })).toBeEnabled();
     await alice.reload();
-    await expect(alice.getByRole('button', { name: 'Liked Bob Pebble', exact: true })).toBeDisabled();
+    await expect(alice.getByRole('button', { name: 'Liked Bob Pebble', exact: true })).toBeEnabled();
     await alice.getByRole('link', { name: 'Matches', exact: true }).click();
     await expect(alice.getByText('No matches yet.')).toBeVisible();
     await like(bob, 'Alice Paper');
@@ -331,8 +331,7 @@ test('optimistic likes are individually pending, roll back in order, and cannot 
   await page.getByRole('link', { name: 'Discover', exact: true }).click();
   await expect(retryFirst).toBeEnabled();
   matched.resolve();
-  await expect(secondLiked).toBeDisabled();
-  await expect(secondLiked).not.toHaveAttribute('aria-busy', 'true');
+  await expect(cards.getByRole('link', { name: 'Chat with Otto Orbit' })).toBeVisible();
   await expect(page).toHaveURL(/#\/discover$/);
   expect(requests).toBe(2);
 });
@@ -430,7 +429,7 @@ test('a discovery page captured before a like and a block keeps the saved like a
     await expect(page.getByRole('heading', { name: new RegExp('^' + person.name + ',') })).toBeVisible();
     if (person === liked) {
       await like(page, person.name);
-      await expect(page.getByRole('button', { name: 'Liked ' + liked.name, exact: true })).toBeDisabled();
+      await expect(page.getByRole('button', { name: 'Liked ' + liked.name, exact: true })).toBeEnabled();
     } else {
       await page.getByRole('button', { name: 'Block', exact: true }).click();
       await page.getByRole('dialog').getByRole('button', { name: 'Block ' + blocked.name, exact: true }).click();
@@ -444,7 +443,7 @@ test('a discovery page captured before a like and a block keeps the saved like a
   await expect(cards).toHaveCount(24);
   await page.getByRole('button', { name: 'Load more' }).click();
   await expect(cards).toHaveCount(48);
-  await expect(page.getByRole('button', { name: 'Liked ' + liked.name, exact: true })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Liked ' + liked.name, exact: true })).toBeEnabled();
   await expect(page.getByRole('link', { name: 'View profile for ' + blocked.name, exact: true })).toHaveCount(0);
   await page.route('**/api/likes/*', route => route.fulfill({ status: 404 }), { times: 1 });
   await like(page, 'Milo Murmur');
@@ -545,7 +544,7 @@ test('fresh profile detail reconciles a committed like with a lost response', as
     await like(page, 'Reed Harbor');
     await expect(page.getByRole('alert')).toContainText('Could not like Reed Harbor');
     await page.getByRole('link', { name: 'View profile for Reed Harbor' }).click();
-    await expect(page.getByRole('button', { name: 'Liked Reed Harbor', exact: true })).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Liked Reed Harbor', exact: true })).toBeEnabled();
     await expect(page.getByRole('alert')).toHaveCount(0);
   } finally {
     await other.close();
@@ -583,7 +582,7 @@ test('a delayed like response cannot reopen a match unseen before the other pers
     await signUp(page, origin, 'Fern Grove', 'woman', ['Man']);
     await other.reload();
     await like(other, 'Fern Grove');
-    await expect(other.getByRole('button', { name: 'Liked Fern Grove', exact: true })).toBeDisabled();
+    await expect(other.getByRole('button', { name: 'Liked Fern Grove', exact: true })).toBeEnabled();
     await expect(other.getByRole('button', { name: 'Liked Fern Grove', exact: true })).not.toHaveAttribute('aria-busy', 'true');
 
     const created = Promise.withResolvers();
@@ -628,7 +627,47 @@ test('a grid like cannot close a Quick view opened while the like was pending', 
   const delayed = page.waitForResponse(response => response.url().includes('/api/likes/'));
   release.resolve();
   await (await delayed).finished();
-  await expect(page.getByText('You liked Milo Murmur.')).toHaveCount(1);
+  await expect(page.locator('a[aria-label="Chat with Milo Murmur"]')).toBeAttached();
   await expect(dialog).toBeVisible();
   await expect(page).toHaveURL(/#\/discover$/);
+});
+
+test('an unlike racing reciprocation keeps the conversation and changes the card to Chat', async ({ browser, page, origin }) => {
+  const other = await browser.newPage();
+  try {
+    await page.routeWebSocket('**/socket.io/**', route => route.close({ code: 4001 }));
+    await signUp(other, origin, 'Ember Shoal', 'man', ['Woman']);
+    await signUp(page, origin, 'Sable Shoal', 'woman', ['Man']);
+    await other.reload();
+    await like(page, 'Ember Shoal');
+    const liked = page.getByRole('button', { name: 'Liked Ember Shoal', exact: true });
+    await expect(liked).toBeEnabled();
+    const { width, height } = await liked.boundingBox();
+    const sent = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    await page.route('**/api/likes/*', async route => {
+      expect(route.request().method()).toBe('DELETE');
+      sent.resolve();
+      await release.promise;
+      await route.continue();
+    }, { times: 1 });
+
+    await liked.click();
+    await sent.promise;
+    await expect(page.getByRole('button', { name: 'Like Ember Shoal', exact: true })).toHaveAttribute('aria-busy', 'true');
+    await like(other, 'Sable Shoal');
+    await expect(other.getByRole('log')).toBeVisible();
+    await send(other, 'Still your match');
+    release.resolve();
+
+    await expect(page).toHaveURL(/#\/discover$/);
+    const chat = page.getByRole('link', { name: 'Chat with Ember Shoal' });
+    await expect(chat).toBeVisible();
+    expect(await chat.boundingBox()).toMatchObject({ width, height });
+    await page.getByRole('button', { name: 'Quick view for Ember Shoal' }).click();
+    await page.getByRole('dialog').getByRole('link', { name: 'Chat with Ember Shoal' }).click();
+    await expect(page.getByRole('log').getByText('Still your match')).toBeVisible();
+  } finally {
+    await other.close();
+  }
 });

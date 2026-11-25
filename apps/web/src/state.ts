@@ -17,7 +17,9 @@ interface Thread {
   readError: string;
   pending: Pending | null;
 }
-export type LikeState = { status: 'pending' | 'liked' | 'failed' | 'unavailable'; error?: string };
+export type LikeState =
+  | { status: 'pending' | 'settled'; liked: boolean; error?: string }
+  | { status: 'unavailable'; liked?: undefined; error: string };
 interface Discovery {
   profiles: readonly Profile[];
   cursor: string | null | undefined;
@@ -220,9 +222,9 @@ export async function loadDiscovery(refresh = false) {
         if (action.status === 'unavailable' && likes[id] === action && (refresh || fetched.has(id))) delete likes[id];
       }
       for (const [id, person] of fetched) {
-        if (person.liked && !latest.hiddenPeople[id] && (!likes[id] || likes[id].status === 'failed')) {
-          likes[id] = { status: 'liked' };
-        }
+        if (latest.hiddenPeople[id] || latest.likes[id] !== previousLikes[id]) continue;
+        const action = confirmedLike(likes[id], person.liked);
+        if (action) likes[id] = action;
       }
       return {
         ...latest, likes,
@@ -250,6 +252,11 @@ function setPersonLike(id: string, action: LikeState | undefined) {
   });
 }
 
+function confirmedLike(previous: LikeState | undefined, liked: boolean): LikeState | undefined {
+  if (previous?.status === 'pending' || previous?.liked === liked) return previous;
+  return liked || previous?.status === 'settled' ? { status: 'settled', liked } : undefined;
+}
+
 function markUnavailable(person: Profile) {
   setPersonLike(person.id, { status: 'unavailable', error: `${person.name} is no longer available.` });
 }
@@ -265,8 +272,8 @@ export async function loadPerson(id: string, isCurrent: () => boolean) {
     const { profile, liked } = await api.person(id);
     if (!current()) return;
     if (sameAction()) {
-      if (liked && previous?.status !== 'liked') setPersonLike(id, { status: 'liked' });
-      else if (!liked && previous?.status === 'unavailable') setPersonLike(id, undefined);
+      const action = confirmedLike(previous, liked);
+      if (action !== previous) setPersonLike(id, action);
     }
     return profile;
   } catch (error) {
@@ -290,21 +297,24 @@ export async function blockPerson(id: string) {
   return active !== undefined && runtime === active;
 }
 
-export async function likePerson(person: Profile, mayNavigate = () => true) {
+export async function toggleLike(person: Profile, mayNavigate = () => true) {
   const active = runtime;
-  const { likes, hiddenPeople } = snapshot();
-  const previous = likes[person.id]?.status;
-  if (!active || hiddenPeople[person.id] || previous === 'pending' || previous === 'liked' || previous === 'unavailable') return;
+  const { likes, hiddenPeople, matches } = snapshot();
+  const previous = likes[person.id];
+  if (!active || hiddenPeople[person.id] || previous?.status === 'pending' || previous?.status === 'unavailable'
+    || matches?.some(match => match.other.id === person.id)) return;
+  const wasLiked = previous?.liked ?? false;
+  const liked = !wasLiked;
   const origin = window.location.hash;
   let left = false;
   const leave = () => { left = true; };
   const current = () => runtime === active && !snapshot().hiddenPeople[person.id];
   window.addEventListener('hashchange', leave, { once: true });
-  setPersonLike(person.id, { status: 'pending' });
+  setPersonLike(person.id, { status: 'pending', liked });
   try {
-    const { match } = await api.like(person.id);
+    const { match } = liked ? await api.like(person.id) : await api.unlike(person.id);
     if (!current()) return;
-    // The other person may have closed the match before the like response arrived.
+    // A match may have closed before the response arrived.
     const confirmed = match && await refreshMatches();
     if (!current()) return;
     if (match && confirmed && !hasMatch(active, match.id)) {
@@ -312,16 +322,17 @@ export async function likePerson(person: Profile, mayNavigate = () => true) {
       hidePerson(person.id);
       return;
     }
-    setPersonLike(person.id, { status: 'liked' });
-    if (match && confirmed && !left && window.location.hash === origin && mayNavigate()) {
+    setPersonLike(person.id, { status: 'settled', liked: liked || Boolean(match) });
+    if (liked && match && confirmed && !left && window.location.hash === origin && mayNavigate()) {
       navigate('#/matches/' + match.id);
     }
   } catch (error) {
     if (current()) {
-      if (error instanceof ApiError && error.status === 404) markUnavailable(person);
-      else setPersonLike(person.id, {
-        status: 'failed', error: `Could not like ${person.name}. ${errorText(error)}`,
-      });
+      if (liked && error instanceof ApiError && error.status === 404) markUnavailable(person);
+      else {
+        const operation = liked ? `like ${person.name}` : `remove your like for ${person.name}`;
+        setPersonLike(person.id, { status: 'settled', liked: wasLiked, error: `Could not ${operation}. ${errorText(error)}` });
+      }
     }
   } finally {
     window.removeEventListener('hashchange', leave);

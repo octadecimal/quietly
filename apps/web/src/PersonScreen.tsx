@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { ApiError, errorText, type Profile } from './api';
 import { navigate, personPath, RouteLink } from './navigation';
 import { LikeAction, PersonActions, PersonDetails } from './PersonDialog';
-import { forgetMatch, likePerson, loadPerson, refreshMatches, type useQuietly } from './state';
+import { forgetMatch, toggleLike, loadPerson, refreshMatches, type useQuietly } from './state';
 import { ErrorNotice, Portrait } from './ui';
 
 export function PersonScreen({ id, conversationId, state }: {
@@ -55,10 +55,10 @@ export function PersonScreen({ id, conversationId, state }: {
         <PersonDetails person={profile} />
         <ErrorNotice message={action?.error ?? ''} />
         {!matches && <ErrorNotice message={matchesError} retry={() => void refreshMatches()} />}
-        <PersonActions person={profile} modal onBlock={blocked} disabled={action?.status === 'pending'}>
-          {matchId && action?.status !== 'pending'
+        <PersonActions person={profile} modal onBlock={blocked}>
+          {matchId && (action?.status !== 'pending' || !action.liked)
             ? <RouteLink className="button primary" href={'#/matches/' + matchId}>Open conversation</RouteLink>
-            : <LikeAction person={profile} action={action} run={() => void likePerson(profile)} />}
+            : <LikeAction person={profile} action={action} run={() => void toggleLike(profile)} />}
         </PersonActions>
       </div>
     </section>}

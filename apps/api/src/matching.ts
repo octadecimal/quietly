@@ -72,6 +72,15 @@ export class Matching {
     return result.match;
   }
 
+  unlike(actor: string, target: string) {
+    return this.db.transaction(() => {
+      const pair = this.findPair(actor, target);
+      if (pair) return pair.active ? this.format(pair, actor) : null;
+      this.db.run('DELETE FROM likes WHERE actor_id = ? AND target_id = ?', actor, target);
+      return null;
+    });
+  }
+
   list(userId: string) {
     return this.activeMatches(userId).map(match => this.format(match, userId));
   }
@@ -218,6 +227,12 @@ export class MatchingController {
   like(@Req() req: SignedInRequest, @Param('userId') target: string) {
     this.likeLimit.take(req.session.userId);
     return { match: this.matching.like(req.session.userId, target) };
+  }
+
+  @Delete('likes/:userId')
+  unlike(@Req() req: SignedInRequest, @Param('userId') target: string) {
+    this.likeLimit.take(req.session.userId);
+    return { match: this.matching.unlike(req.session.userId, target) };
   }
 
   @Get('matches')

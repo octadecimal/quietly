@@ -2,11 +2,11 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ApiError, errorText, type Profile } from './api';
 import { personPath, RouteLink } from './navigation';
 import { LikeAction, PersonDialog } from './PersonDialog';
-import { likePerson, loadDiscovery, loadPerson, refreshMatches, restoreDiscoveryScroll, type useQuietly } from './state';
+import { toggleLike, loadDiscovery, loadPerson, refreshMatches, restoreDiscoveryScroll, type useQuietly } from './state';
 import { ErrorNotice, Portrait } from './ui';
 
 export function DiscoverScreen({ state }: { state: ReturnType<typeof useQuietly> }) {
-  const { discovery: { profiles, cursor, loading, error }, likes, hiddenPeople } = state;
+  const { discovery: { profiles, cursor, loading, error }, likes, hiddenPeople, matches } = state;
   const loadingMessage = cursor === undefined ? 'Loading profiles…'
     : loading === 'refresh' ? 'Refreshing profiles…' : 'Loading more profiles…';
   const [status, setStatus] = useState('');
@@ -14,6 +14,7 @@ export function DiscoverScreen({ state }: { state: ReturnType<typeof useQuietly>
   const [quickError, setQuickError] = useState<{ person: Profile; message: string } | null>(null);
   const interaction = useRef(0);
   const bottom = useRef<HTMLDivElement>(null);
+  const matchIds = new Map(matches?.map(match => [match.other.id, match.id]));
   const visible = profiles.filter(person => !hiddenPeople[person.id] && likes[person.id]?.status !== 'unavailable');
   const errors = Object.entries(likes).filter(([id, action]) =>
     action.error && !hiddenPeople[id] && (id !== selected?.id || action.status === 'unavailable'));
@@ -51,9 +52,9 @@ export function DiscoverScreen({ state }: { state: ReturnType<typeof useQuietly>
     setSelected(null);
   }
 
-  function like(person: Profile) {
+  function toggle(person: Profile) {
     const started = interaction.current;
-    void likePerson(person, () => interaction.current === started);
+    void toggleLike(person, () => interaction.current === started);
   }
 
   return <>
@@ -81,7 +82,7 @@ export function DiscoverScreen({ state }: { state: ReturnType<typeof useQuietly>
                 <button className="view-link" type="button" aria-label={'Quick view for ' + person.name}
                   onClick={() => void openQuickView(person)}>Quick view</button>
               </div>
-              <LikeAction person={person} action={likes[person.id]} run={() => like(person)} />
+              <LikeAction person={person} action={likes[person.id]} matchId={matchIds.get(person.id)} run={() => toggle(person)} />
             </div>
           </div>
         </article>;
@@ -103,6 +104,6 @@ export function DiscoverScreen({ state }: { state: ReturnType<typeof useQuietly>
         closeQuickView();
         setStatus(`${selected.name} was blocked.`);
         void refreshMatches();
-      }} like={{ action: likes[selected.id], run: () => like(selected) }} />}
+      }} like={{ action: likes[selected.id], matchId: matchIds.get(selected.id), run: () => toggle(selected) }} />}
   </>;
 }

@@ -6,33 +6,38 @@ import { Dialog, ErrorNotice, Portrait } from './ui';
 
 export function PersonDialog({ person, conversationId, close, onBlock, like }: {
   person: Profile; conversationId?: string; close: () => void; onBlock: () => void;
-  like?: { run: () => void; action?: LikeState };
+  like?: { run: () => void; action?: LikeState; matchId?: string };
 }) {
   return <Dialog title={`${person.name}, ${person.age}`} close={close}>
     <div className="person-portrait"><Portrait profile={person} /></div>
     <PersonDetails person={person} />
     <ErrorNotice message={like?.action?.error ?? ''} />
-    <PersonActions person={person} onBlock={onBlock} disabled={like?.action?.status === 'pending'}>
+    <PersonActions person={person} onBlock={onBlock}>
       <RouteLink className="button secondary" href={personPath(person.id, conversationId)}>Open full profile</RouteLink>
-      {like && <LikeAction person={person} action={like.action} run={like.run} />}
+      {like && <LikeAction person={person} {...like} />}
     </PersonActions>
   </Dialog>;
 }
 
-export function LikeAction({ person, action, run }: {
-  person: Profile; action?: LikeState; run: () => void;
+export function LikeAction({ person, action, matchId, run }: {
+  person: Profile; action?: LikeState; matchId?: string; run: () => void;
 }) {
   const pending = action?.status === 'pending';
-  const liked = pending || action?.status === 'liked';
-  const failed = action?.status === 'failed';
-  const label = liked ? 'Liked' : failed ? 'Retry' : 'Like';
+  const liked = action?.liked ?? false;
+  if (matchId && (!pending || !liked)) {
+    return <RouteLink className="button primary like-button" href={'#/matches/' + matchId}
+      aria-label={'Chat with ' + person.name}>Chat</RouteLink>;
+  }
+  const retry = !liked && Boolean(action?.error);
+  const label = liked ? 'Liked' : retry ? 'Retry' : 'Like';
+  const announcement = pending ? (liked ? `Liking ${person.name}…` : `Removing like for ${person.name}…`)
+    : action?.status === 'settled' && !action.error ? (liked ? `You liked ${person.name}.` : `Like removed for ${person.name}.`) : '';
   return <>
     <button type="button" className={'button like-button ' + (liked ? 'primary' : 'secondary')}
-      disabled={liked} aria-busy={pending || undefined} aria-label={(failed ? 'Retry like' : label) + ' ' + person.name}
+      disabled={pending} aria-busy={pending || undefined} aria-label={(retry ? 'Retry like' : label) + ' ' + person.name}
+      title={liked && !pending ? 'Unlike' : undefined}
       onClick={run}><span aria-hidden="true">{liked ? '♥' : '♡'}</span>{label}</button>
-    <span className="sr-only" role="status">
-      {pending ? `Liking ${person.name}…` : liked ? `You liked ${person.name}.` : ''}
-    </span>
+    <span className="sr-only" role="status">{announcement}</span>
   </>;
 }
 
@@ -52,8 +57,8 @@ export function PersonDetails({ person }: { person: Profile }) {
   </>;
 }
 
-export function PersonActions({ person, onBlock, disabled, modal, children }: {
-  person: Profile; onBlock: () => void; disabled?: boolean; modal?: boolean; children: ReactNode;
+export function PersonActions({ person, onBlock, modal, children }: {
+  person: Profile; onBlock: () => void; modal?: boolean; children: ReactNode;
 }) {
   const [action, setAction] = useState<'report' | 'block' | null>(null);
   const [busy, setBusy] = useState(false);
@@ -106,8 +111,8 @@ export function PersonActions({ person, onBlock, disabled, modal, children }: {
     {reported && <p role="status" className="notice">Report submitted.</p>}
     {(!action || modal) && <div className="dialog-actions">
       {children}
-      <button type="button" className="button secondary" disabled={busy || disabled} onClick={() => choose('report')}>Report</button>
-      <button type="button" className="button danger-outline" disabled={busy || disabled} onClick={() => choose('block')}>Block</button>
+      <button type="button" className="button secondary" disabled={busy} onClick={() => choose('report')}>Report</button>
+      <button type="button" className="button danger-outline" disabled={busy} onClick={() => choose('block')}>Block</button>
     </div>}
     {action && (modal
       ? <Dialog title={`${action === 'report' ? 'Report' : 'Block'} ${person.name}?`} close={() => choose(null)}>{form}</Dialog>

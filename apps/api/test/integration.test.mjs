@@ -593,6 +593,55 @@ const read = (api, cookie, matchId, throughMessageId) => api.request('/matches/'
   method: 'POST', cookie, body: { throughMessageId },
 });
 
+test('unlike is idempotent and removes only the signed-in account’s pending like', async t => {
+  const api = await fixture(t);
+  const { alice, bob } = await pair(api);
+  const other = await api.register();
+  await profile(api, other);
+  const path = '/likes/' + bob.id;
+  const unlike = (cookie, requestOrigin = origin) => api.request(path, { method: 'DELETE', cookie, requestOrigin });
+  const listed = async user => (await browse(api, user.cookie)).body.profiles.find(person => person.id === bob.id)?.liked;
+  await like(api, alice.cookie, bob.id);
+  await like(api, other.cookie, bob.id);
+  assert.equal((await unlike()).status, 401);
+  assert.equal((await unlike(alice.cookie, 'https://untrusted.example.test')).status, 403);
+  assert.equal(await listed(alice), true);
+
+  await profile(api, bob, { gender: 'man', preferredGenders: ['man'] });
+  assert.equal((await api.request('/discovery/' + bob.id, { cookie: alice.cookie })).status, 404);
+  for (let i = 0; i < 2; i++) {
+    const removed = await unlike(alice.cookie);
+    assert.equal(removed.status, 200);
+    assert.deepEqual(removed.body, { match: null });
+  }
+  await profile(api, bob, { gender: 'man', preferredGenders: ['woman'] });
+  await api.restart();
+  assert.equal(await listed(alice), false);
+  assert.equal(await listed(other), true);
+  assert.deepEqual((await like(api, alice.cookie, bob.id)).body, { match: null });
+  assert.equal(await listed(alice), true);
+});
+
+test('unlike preserves an active match and its messages when reciprocation wins', async t => {
+  const api = await fixture(t);
+  const { alice, bob } = await pair(api);
+  const matchId = await mutuallyLike(api, alice, bob);
+  const connection = await connect(t, api, alice.cookie);
+  const sent = await sendChat(connection, matchId, 'before-unlike', 'Keep this chat');
+  assert.equal(sent.ok, true);
+  for (const [me, them] of [[alice, bob], [bob, alice]]) {
+    const result = await api.request('/likes/' + them.id, { method: 'DELETE', cookie: me.cookie });
+    assert.equal(result.status, 200);
+    assert.equal(result.body.match.id, matchId);
+    assert.equal((await api.request('/discovery/' + them.id, { cookie: me.cookie })).body.liked, true);
+    assert.deepEqual((await history(api, me.cookie, matchId)).body.messages, [sent.message]);
+  }
+  assert.equal((await api.request('/matches/' + matchId, { method: 'DELETE', cookie: alice.cookie })).status, 204);
+  assert.deepEqual((await api.request('/likes/' + bob.id, { method: 'DELETE', cookie: alice.cookie })).body, { match: null });
+  assert.equal((await like(api, alice.cookie, bob.id)).status, 404);
+  assert.equal((await history(api, alice.cookie, matchId)).status, 404);
+});
+
 test('socket validates origins and sessions on connect and rechecks revocation on every write', async t => {
   const api = await fixture(t);
   const { alice, bob } = await pair(api);
