@@ -28,8 +28,8 @@ async function run() {
     if (process.env.QUIETLY_TEST_ACCOUNT === 'true') await seedTestAccount(db);
     await seedActivity(db, dataDir);
     console.log(`Seeded Quietly data in ${dataDir}`);
-    console.log(`Primary showcase account: ${SEEDED_MEMBERS[0].email} / ${SEEDED_MEMBER_PASSWORD}`);
-    console.log(`All ${SEEDED_MEMBERS.length} seeded member accounts use password: ${SEEDED_MEMBER_PASSWORD}`);
+    console.log(`Demo user login: demo / demo (${SEEDED_MEMBERS[0].email})`);
+    console.log(`Other ${SEEDED_MEMBERS.length - 1} seeded member accounts use password: ${SEEDED_MEMBER_PASSWORD}`);
   } finally {
     db.onModuleDestroy();
   }

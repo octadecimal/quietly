@@ -910,9 +910,10 @@ test('malformed JSON returns a generic error without echoing credential input', 
 test('activity seeding populates realistic members, matches, conversations, and likes idempotently', async t => {
   const api = await fixture(t, { seedActivity: true });
   const signIn = await api.request('/auth/login', {
-    method: 'POST', body: { email: 'alex@quietly.test', password: 'quietly-demo' },
+    method: 'POST', body: { email: 'demo', password: 'demo' },
   });
   assert.equal(signIn.status, 200, JSON.stringify(signIn.body));
+  assert.equal(signIn.body.email, 'demo@quietly.test');
   assert.equal(signIn.body.profileComplete, true);
   const cookie = signIn.setCookie.split(';')[0];
 
