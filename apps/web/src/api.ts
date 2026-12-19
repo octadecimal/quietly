@@ -20,7 +20,10 @@ export interface Profile {
   relationshipIntent: string;
   photoUrl: string | null;
   isDemo: boolean;
+  autoMatches?: boolean;
 }
+export type DiscoveryProfile = Profile & { liked: boolean };
+
 export interface OwnProfile extends Profile {
   preferredGenders: Gender[];
   minAge: number;
@@ -113,9 +116,12 @@ export const api = {
     return request<{ photoUrl: string }>('/profile/photo', 'POST', body);
   },
   removePhoto: () => request<void>('/profile/photo', 'DELETE'),
-  discover: () => request<{ profiles: Profile[] }>('/discovery'),
-  person: (id: string) => request<{ profile: Profile }>('/discovery/' + person(id)),
+  discover: (cursor?: string) => request<{ profiles: DiscoveryProfile[]; nextCursor: string | null }>(
+    '/discovery' + (cursor ? '?cursor=' + encodeURIComponent(cursor) : ''),
+  ),
+  person: (id: string) => request<{ profile: Profile; liked: boolean }>('/discovery/' + person(id)),
   like: (id: string) => request<{ match: Match | null }>('/likes/' + person(id), 'POST'),
+  unlike: (id: string) => request<{ match: Match | null }>('/likes/' + person(id), 'DELETE'),
   matches: () => request<{ matches: Match[] }>('/matches'),
   history: (id: string, before?: number) => request<HistoryPage>(
     matchPath(id) + '/messages' + (before === undefined ? '' : '?before=' + before),

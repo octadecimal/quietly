@@ -9,12 +9,12 @@ export function ErrorNotice({ message, retry }: { message: string; retry?: () =>
   </div>;
 }
 
-export function Portrait({ profile }: { profile: Pick<Profile, 'name' | 'photoUrl' | 'isDemo'> }) {
+export function Portrait({ profile, lazy }: { profile: Pick<Profile, 'name' | 'photoUrl' | 'isDemo'>; lazy?: boolean }) {
   const [failed, setFailed] = useState<string | null>(null);
   const initials = profile.name.trim().split(/\s+/).slice(0, 2).map(name => name[0]?.toUpperCase()).join('');
   return <div className="portrait">
     {profile.photoUrl && failed !== profile.photoUrl
-      ? <img src={profile.photoUrl} alt="" onError={() => setFailed(profile.photoUrl)} />
+      ? <img src={profile.photoUrl} alt="" loading={lazy ? 'lazy' : undefined} onError={() => setFailed(profile.photoUrl)} />
       : <span className="initials" aria-hidden="true">{initials}</span>}
     {profile.isDemo && <span className="demo-tag">Demo profile</span>}
   </div>;

@@ -6,6 +6,7 @@ import { EventEmitter } from 'node:events';
 import { SessionGuard, type SignedInRequest } from './auth.js';
 import { Database } from './database.js';
 import { Profiles, publicProfile } from './profiles.js';
+import { demoAutoMatches } from './seed.js';
 import { fields, integer, RateLimit } from './validation.js';
 
 interface MatchRow {
@@ -55,7 +56,7 @@ export class Matching {
       const existing = this.findPair(actor, target);
       if (existing) return { match: this.format(existing, actor), created: false };
       this.insertLike(actor, target);
-      if (candidate.is_demo) this.insertLike(target, actor);
+      if (demoAutoMatches(candidate)) this.insertLike(target, actor);
       const reciprocal = this.db.get('SELECT 1 FROM likes WHERE actor_id = ? AND target_id = ?', target, actor);
       if (!reciprocal) return { match: null, created: false };
 
@@ -69,6 +70,15 @@ export class Matching {
     });
     if (result.created && result.match) this.changes.emit('match', [actor, target], result.match.id);
     return result.match;
+  }
+
+  unlike(actor: string, target: string) {
+    return this.db.transaction(() => {
+      const pair = this.findPair(actor, target);
+      if (pair) return pair.active ? this.format(pair, actor) : null;
+      this.db.run('DELETE FROM likes WHERE actor_id = ? AND target_id = ?', actor, target);
+      return null;
+    });
   }
 
   list(userId: string) {
@@ -197,15 +207,19 @@ export class MatchingController {
   constructor(private readonly profiles: Profiles, private readonly matching: Matching) {}
 
   @Get('discovery')
-  discovery(@Req() req: SignedInRequest) {
-    return { profiles: this.profiles.discovery(req.session.userId) };
+  discovery(@Req() req: SignedInRequest, @Query('limit') size: unknown, @Query('cursor') after: unknown) {
+    const limit = cursor(size, 'limit', 100) ?? 24;
+    if (after !== undefined && (typeof after !== 'string' || !/^[01]\.[\w-]{1,100}$/.test(after))) {
+      throw new BadRequestException('Invalid discovery cursor');
+    }
+    return this.profiles.discovery(req.session.userId, limit, after);
   }
 
   @Get('discovery/:userId')
   detail(@Req() req: SignedInRequest, @Param('userId') target: string) {
     const person = this.profiles.visible(req.session.userId, target);
     if (!person) throw new NotFoundException('Profile not found');
-    return { profile: publicProfile(person) };
+    return { profile: publicProfile(person), liked: this.profiles.hasLiked(req.session.userId, target) };
   }
 
   @Post('likes/:userId')
@@ -213,6 +227,12 @@ export class MatchingController {
   like(@Req() req: SignedInRequest, @Param('userId') target: string) {
     this.likeLimit.take(req.session.userId);
     return { match: this.matching.like(req.session.userId, target) };
+  }
+
+  @Delete('likes/:userId')
+  unlike(@Req() req: SignedInRequest, @Param('userId') target: string) {
+    this.likeLimit.take(req.session.userId);
+    return { match: this.matching.unlike(req.session.userId, target) };
   }
 
   @Get('matches')

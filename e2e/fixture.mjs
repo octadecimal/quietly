@@ -10,7 +10,7 @@ const root = fileURLToPath(new URL('../apps/web/', import.meta.url));
 
 export const test = base.extend({
   testAccount: [false, { option: true, scope: 'worker' }],
-  origin: [async ({ testAccount }, use) => {
+  origin: async ({ testAccount }, use) => {
     const dataDir = await mkdtemp(join(tmpdir(), 'quietly-browser-'));
     const origins = [];
     let api;
@@ -43,7 +43,7 @@ export const test = base.extend({
         }
       }
     }
-  }, { scope: 'worker' }],
+  },
 });
 
 export { expect };

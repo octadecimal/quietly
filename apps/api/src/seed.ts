@@ -1,7 +1,7 @@
 import { hashPassword } from './auth.js';
 import { TEST_ACCOUNT } from './config.js';
 import { Database } from './database.js';
-import type { Profile } from './profiles.js';
+import type { PersonRow, Profile } from './profiles.js';
 
 const demos = [
   ['fern-fable', 'Fern Fable', '1994-04-18', 'woman', ['woman', 'man', 'nonbinary'], 23, 60,
@@ -22,6 +22,12 @@ const demos = [
     'Clover Crossing', ['Sketching', 'History', 'Hiking'], 'Taking a sketchbook to a trail before the crowds arrive.'],
 ] as const;
 
+const autoMatchDemoIds = new Set(demos.map(([slug]) => 'demo-' + slug));
+
+export function demoAutoMatches(person: Pick<PersonRow, 'id' | 'is_demo'>) {
+  return person.is_demo === 1 && autoMatchDemoIds.has(person.id);
+}
+
 const demoGroups = [
   {
     gender: 'man',
@@ -37,6 +43,17 @@ const demoGroups = [
       'Kieran Wilde', 'Luis Willows', 'Micah Wren', 'Noah Alder', 'Oscar Ash',
       'Paolo Birch', 'Ronan Cliff', 'Soren Cove', 'Tariq Field', 'Vik Ford',
       'Wyatt Fox', 'Yuki Frost', 'Zach Grove', 'Alden Hill', 'Bennett Holt',
+      'Adam Aspen', 'Alistair Banks', 'Arjun Bay', 'Asher Beech', 'Basil Birchwood',
+      'Benedict Bluff', 'Bilal Briar', 'Bruno Cairn', 'Cassian Cape', 'Cedric Clay',
+      'Cyrus Coast', 'Damian Dell', 'Darius Dune', 'Eamon Eddy', 'Edwin Ember',
+      'Elias Fen', 'Enzo Fern', 'Ezra Fog', 'Farid Gable', 'Frederick Glenwood',
+      'Gabriel Grovewood', 'Gideon Heathwood', 'Hector Inlet', 'Hiro Iris', 'Ibrahim Isle',
+      'Ishan Jetty', 'Julian Juniper', 'Karim Knoll', 'Kenji Lagoon', 'Leander Larch',
+      'Linus Laurel', 'Luca Leaf', 'Malik Meadow', 'Marco Mill', 'Marcus Moor',
+      'Milan Moraine', 'Nabil Oakwood', 'Nathan Orchard', 'Niall Peak', 'Omar Pebble',
+      'Orlando Pond', 'Pascal Quartz', 'Reuben Ravine', 'Rishi Reef', 'Rowan Ripple',
+      'Salim Rush', 'Simon Seabrook', 'Tobias Spring', 'Tristan Summit', 'Uri Tern',
+      'Vasco Thicket', 'Warren Tide', 'Xander Valecrest', 'Yanis Wave',
     ],
   },
   {
@@ -53,6 +70,17 @@ const demoGroups = [
       'Kavya West', 'Leila Wilde', 'Mira Willows', 'Nina Wren', 'Opal Alder',
       'Pia Ash', 'Rosa Birch', 'Sana Cliff', 'Talia Cove', 'Una Field',
       'Viola Ford', 'Wendy Fox', 'Yumi Frost', 'Zara Grove', 'Alice Hill',
+      'Adele Aspen', 'Aisha Banks', 'Alina Bay', 'Alma Beech', 'Anika Birchwood',
+      'Anya Bluff', 'Audrey Briar', 'Bianca Cairn', 'Bruna Cape', 'Carina Clay',
+      'Chloe Coast', 'Cleo Dell', 'Daphne Dune', 'Deepa Eddy', 'Edith Ember',
+      'Eleanor Fen', 'Emilia Fern', 'Esther Fog', 'Farah Gable', 'Freya Glenwood',
+      'Giselle Grovewood', 'Grace Heathwood', 'Helena Inlet', 'Hikari Iris', 'Inaya Isle',
+      'Iona Jetty', 'Irie Juniper', 'Josephine Knoll', 'Khadija Lagoon', 'Lara Larch',
+      'Layla Laurel', 'Lina Leaf', 'Mae Meadow', 'Marisol Mill', 'Marlene Moor',
+      'Naomi Moraine', 'Nell Oakwood', 'Nessa Orchard', 'Nisha Peak', 'Odette Pebble',
+      'Paloma Pond', 'Petra Quartz', 'Ramona Ravine', 'Reina Reef', 'Saira Ripple',
+      'Selene Rush', 'Simone Seabrook', 'Soraya Spring', 'Sylvie Summit', 'Tamar Tern',
+      'Valeria Thicket', 'Vivian Tide', 'Wren Valecrest', 'Yasmin Wave',
     ],
   },
 ] as const;
@@ -61,7 +89,8 @@ const extraDemos = demoGroups.flatMap(({ gender, previousPhotoSlugs, names }) =>
   const slug = 'seeded-' + name.toLowerCase().replaceAll(' ', '-');
   const dob = `${1977 + index % 26}-06-15`;
   const [, , , , , , , city, interests, idealWeekend] = demos[index % demos.length];
-  const previousPhoto = `/demo/${previousPhotoSlugs[index % previousPhotoSlugs.length]}.png#${slug}`;
+  // Only the first 50 profiles in each group ever used shared portraits.
+  const previousPhoto = index < 50 ? `/demo/${previousPhotoSlugs[index % previousPhotoSlugs.length]}.png#${slug}` : null;
   return [slug, name, dob, gender, ['woman', 'man', 'nonbinary', 'other'], 18, 120,
     city, interests, idealWeekend, `/demo/${slug}.webp`, previousPhoto] as const;
 }));

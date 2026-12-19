@@ -9,6 +9,7 @@
     "dev:web": "npm run dev -w @quietly/web",
     "start": "concurrently --kill-others --names api,web \"npm run start -w @quietly/api\" \"npm run start -w @quietly/web\"",
     "build": "npm run build --workspaces",
+    "seed": "npm run seed -w @quietly/api",
     "typecheck": "npm run typecheck --workspaces",
     "test": "npm run test --workspaces",
     "e2e": "npm run build && playwright test"

@@ -67,6 +67,7 @@ afterEach(() => {
 test.each([
   [account.email, 'synthetic-password'],
   ['test', 'test'],
+  ['demo', 'demo'],
 ])('auth guard signs in with %s and resets the shell on sign-out', async (identifier, password) => {
   window.history.replaceState(null, '', '/#/matches');
   let signedIn = false;
@@ -102,12 +103,35 @@ test.each([
   expect(screen.queryByRole('navigation')).toBeNull();
 });
 
+test('Login as Demo button signs in with demo credentials', async () => {
+  let signedIn = false;
+  request.mockImplementation(async (path, options) => {
+    if (path === '/api/auth/me') return signedIn ? response(account) : response(null, 401);
+    if (path === '/api/auth/login') {
+      expect(JSON.parse(String(options?.body))).toEqual({ email: 'demo', password: 'demo' });
+      signedIn = true;
+      return response(account);
+    }
+    if (path === '/api/discovery') return response({ profiles: [] });
+    if (path === '/api/matches') return response({ matches: [] });
+    return response(null, 404);
+  });
+  const user = userEvent.setup();
+  render(<App />);
+  await user.click(await screen.findByRole('button', { name: 'Login as Demo' }));
+  await screen.findByRole('heading', { name: 'Find your kind of company.' });
+});
+
 test('demo cards stay labeled and their like opens a fictional conversation', async () => {
+  let matches: typeof match[] = [];
   request.mockImplementation(async path => {
     if (path === '/api/auth/me') return response(account);
-    if (path === '/api/discovery') return response({ profiles: [demo] });
-    if (path === '/api/matches') return response({ matches: [] });
-    if (path === '/api/likes/' + demo.id) return response({ match });
+    if (path === '/api/discovery') return response({ profiles: [{ ...demo, liked: false }], nextCursor: null });
+    if (path === '/api/matches') return response({ matches });
+    if (path === '/api/likes/' + demo.id) {
+      matches = [match];
+      return response({ match });
+    }
     if (path === '/api/matches/' + matchId + '/messages') return response({ messages: [], nextBefore: null });
     return response(null, 404);
   });

@@ -13,9 +13,11 @@ npm run dev
 
 Open [Quietly](http://127.0.0.1:4445). The web server proxies API requests and WebSockets to the API on `127.0.0.1:3000`. Check [API health](http://127.0.0.1:3000/api/health). `npm run dev` builds and starts the API alongside Vite; restart it after backend edits. For an existing production build, use `npm start`. Stop both processes with Ctrl+C.
 
-Create an account and complete your profile to browse. Quietly seeds 108 fictional demo profiles, including 50 additional men and 50 additional women with broad preferences for discovery testing. Each demo has its own bundled AI-generated portrait, displays a Demo tag, and matches automatically when liked. Their chat saves your messages but never replies. To test mutual likes and live replies, register two compatible accounts in separate browser profiles or an incognito window.
+Create an account and complete your profile to browse. Quietly seeds 216 fictional demo profiles, including 104 men and 104 women with broad preferences for discovery testing in addition to the original eight. Each demo has its own bundled AI-generated portrait and displays a Demo tag. The original eight, including Milo Murmur and Fern Fable, auto-match so you can try chat. The 208 additional demos save your outgoing like and leave it pending. Quick view and full profiles show which behavior applies. Select Liked to remove a pending like. Once you match, Chat opens the conversation. Demo chats save your messages without sending replies. To test mutual likes and live replies, register two compatible accounts in separate browser profiles or an incognito window.
 
-For local testing with disposable data, set `QUIETLY_TEST_ACCOUNT=true` before starting the API. Sign in with username `test` and password `test` to go straight to Discover. The seeded profile and its activity persist across restarts. If an ordinary account already uses `test@quietly.test`, it is preserved; use a fresh disposable data directory to enable the seeded login.
+For a populated local preview with active connections and conversations, the API server seeds a Demo User account (`demo` / `demo`, `demo@quietly.test`) and six additional member accounts (`claire@quietly.test`, `maya@quietly.test`, `noah@quietly.test`, `sienna@quietly.test`, `david@quietly.test`, `elena@quietly.test`; password `quietly-demo`) along with mutual matches, multi-turn chat histories, unread messages, pending outgoing likes, and incoming likes. Click **Login as Demo** on the sign-in screen (or sign in with `demo` / `demo`) to explore an active inbox immediately, or sign in as `claire@quietly.test` in an incognito window to test live chat between matched accounts. You can also run `npm run seed` (or `npm run seed -- --reset` to wipe and re-seed `.quietly/`).
+
+For automated or minimal local testing with disposable data, set `QUIETLY_TEST_ACCOUNT=true` before starting the API. Sign in with username `test` and password `test` to go straight to Discover. The seeded profile and its activity persist across restarts. If an ordinary account already uses `test@quietly.test`, it is preserved; use a fresh disposable data directory to enable the seeded login.
 
 ```sh
 npm run typecheck
@@ -35,6 +37,7 @@ Integration and browser tests start loopback servers with disposable SQLite and 
 | `QUIETLY_ORIGINS` | Comma-separated exact origins. Defaults to both `http://localhost` and `http://127.0.0.1` on the API port and port 4445. The frontend dev proxy should forward `/api` and the WebSocket upgrade on `/socket.io`. |
 | `QUIETLY_SECURE_COOKIES` | Set to `true` only when accessing the API over HTTPS. The local HTTP default is `false`. |
 | `QUIETLY_TEST_ACCOUNT` | Defaults to `false`. Set to `true` to enable the reusable test account on a disposable local instance. When disabled, its sign-in and existing sessions are rejected. |
+| `QUIETLY_SEED_ACTIVITY` | Defaults to `true` in `main()`. Set to `false` to skip seeding realistic member accounts, active matches, conversations, and likes on startup. |
 
 The backend uses one local process per data directory. SQLite opens schema version 1 and seeds demos on startup. Existing seed rows keep their data, with the earlier shared demo portrait URLs upgraded to individual portraits. Reports can be reviewed locally with a SQLite client, for example:
 
@@ -85,6 +88,7 @@ interface Profile {
   relationshipIntent: string;
   photoUrl: string | null;
   isDemo: boolean;
+  autoMatches?: boolean; // Included on public demo profiles.
 }
 
 type OwnProfile = Profile & { preferredGenders: Gender[]; minAge: number; maxAge: number };
@@ -98,9 +102,10 @@ Photo input accepts JPEG, PNG, and WebP up to 4 MiB and 16 megapixels. The API v
 
 | Method and path | Input | Success |
 | --- | --- | --- |
-| `GET /discovery` | — | 200 `{ profiles: Profile[] }`. Both users' gender and age preferences must match. Incomplete profiles, self, prior outgoing likes, blocked pairs and closed matches are omitted. City is display data. |
-| `GET /discovery/:userId` | — | 200 `{ profile: Profile }` for a compatible candidate or active match. |
-| `POST /likes/:userId` | — | 200 `{ match: Match \| null }`. A demo reciprocates when liked. Repeating a like cannot create another match. |
+| `GET /discovery` | Optional `limit` (1–100, default 24) and `cursor` from the previous page | 200 `{ profiles: (Profile & { liked: boolean })[], nextCursor: string \| null }`. A null cursor marks the end. Both users' gender and age preferences must match. Incomplete profiles, self, blocked pairs and closed matches are omitted. `liked` reports the signed-in viewer's outgoing like. Liked profiles keep their place in Discover. City is display data. |
+| `GET /discovery/:userId` | — | 200 `{ profile: Profile, liked: boolean }` for a compatible candidate or active match. `liked` reports the viewer's outgoing like. |
+| `POST /likes/:userId` | — | 200 `{ match: Match \| null }`. Original demo profiles reciprocate automatically. Additional demos save the outgoing like and return a null match for new likes. Repeating a like cannot create another match. |
+| `DELETE /likes/:userId` | — | 200 `{ match: Match \| null }`. Removes the viewer's outgoing like for an unmatched pair. Repeating the removal is safe. An active match is returned as-is. |
 | `GET /matches` | — | 200 `{ matches: Match[] }`. Active matches ordered by most recent activity. |
 | `GET /matches/:matchId/messages` | Optional `?before=<id>&limit=<n>` | 200 `{ messages: Message[], nextBefore: number \| null }`. Returns up to 50 by default, at most 100, with each page in oldest-first order. Use `nextBefore` as the exclusive cursor for older pages. |
 | `POST /matches/:matchId/read` | `{ throughMessageId: number }` | 204. Marks incoming messages through that message, inclusive. The ID must belong to the match. |
@@ -130,7 +135,7 @@ interface Message {
 
 The timestamps are ISO 8601 UTC strings. Match IDs are UUIDs. User IDs are opaque strings. Messages use increasing integer IDs. Reading history leaves unread counts unchanged until the read request; a lower read watermark cannot undo an existing read. Closed matches disappear from both users’ lists, and both lose history and send access.
 
-All demo profiles are labeled with `isDemo: true`. Demo participants have no credentials and send no messages. The original eight portraits use `.png` filenames. Each additional demo uses a `.webp` filename based on its seed ID.
+All demo profiles are labeled with `isDemo: true`. Public demo profiles use `autoMatches` to indicate whether they reciprocate automatically. Earlier demo conversations remain available. Demo participants have no credentials and send no messages. The original eight portraits use `.png` filenames. Each additional demo uses a `.webp` filename based on its seed ID.
 
 ### Socket.IO
 

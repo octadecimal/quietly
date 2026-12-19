@@ -84,6 +84,7 @@ export class Database implements OnModuleDestroy {
         const version = this.get<{ user_version: number }>('PRAGMA user_version')!.user_version;
         if (version === 0) this.db.exec(schema);
         else if (version !== 1) throw new Error(`Unsupported SQLite schema version ${version}`);
+        this.db.exec('CREATE INDEX IF NOT EXISTS users_discovery ON users(is_demo, id) WHERE profile IS NOT NULL');
       });
     } catch (error) {
       this.db.close();
@@ -103,8 +104,8 @@ export class Database implements OnModuleDestroy {
     return this.db.prepare(sql).get(params) as T | undefined;
   }
 
-  allNamed<T>(sql: string, params: Record<string, SQLInputValue>): T[] {
-    return this.db.prepare(sql).all(params) as T[];
+  iterateNamed<T>(sql: string, params: Record<string, SQLInputValue>): IterableIterator<T> {
+    return this.db.prepare(sql).iterate(params) as IterableIterator<T>;
   }
 
   run(sql: string, ...params: SQLInputValue[]) {

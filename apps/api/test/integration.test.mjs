@@ -308,7 +308,7 @@ test('discovery requires reciprocal gender and age preferences and keeps public 
   const male = { city: 'Elsewhere', gender: 'man', preferredGenders: ['woman'] };
 
   assert.equal((await browse(api)).status, 401);
-  assert.deepEqual((await browse(api, alice.cookie)).body, { profiles: [] });
+  assert.deepEqual((await browse(api, alice.cookie)).body, { profiles: [], nextCursor: null });
   await profile(api, alice, { minAge: 18, maxAge: 35 });
   await profile(api, bob, male);
   await profile(api, noReciprocalGender, { ...male, preferredGenders: ['man'] });
@@ -323,7 +323,8 @@ test('discovery requires reciprocal gender and age preferences and keeps public 
   assert.equal((await api.request('/discovery/' + noReciprocalAge.id, { cookie: alice.cookie })).status, 404);
   const detail = await api.request('/discovery/' + bob.id, { cookie: alice.cookie });
   assert.equal(detail.status, 200);
-  for (const field of ['email', 'dateOfBirth', 'preferredGenders', 'minAge', 'maxAge']) {
+  assert.equal(detail.body.liked, false);
+  for (const field of ['email', 'dateOfBirth', 'preferredGenders', 'minAge', 'maxAge', 'liked']) {
     assert.equal(Object.hasOwn(detail.body.profile, field), false, field);
   }
 
@@ -344,8 +345,14 @@ test('liking requires a compatible profile and concurrent or repeated likes crea
   assert.equal((await like(api, alice.cookie, other.id)).status, 404);
   assert.equal((await like(api, alice.cookie, alice.id)).status, 404);
   assert.deepEqual((await like(api, alice.cookie, bob.id)).body, { match: null });
+  assert.equal((await api.request('/discovery/' + bob.id, { cookie: alice.cookie })).body.liked, true);
   assert.deepEqual((await like(api, alice.cookie, bob.id)).body, { match: null });
-  assert.equal((await browse(api, alice.cookie)).body.profiles.some(person => person.id === bob.id), false);
+  const listed = (me, them) => browse(api, me.cookie)
+    .then(result => result.body.profiles.find(person => person.id === them.id));
+  assert.equal((await listed(alice, bob))?.liked, true);
+  assert.equal((await listed(bob, alice))?.liked, false);
+  await profile(api, other);
+  assert.equal((await listed(other, bob))?.liked, false);
   assert.deepEqual((await matches(api, alice.cookie)).body, { matches: [] });
 
   const responses = await Promise.all([like(api, bob.cookie, alice.id), like(api, bob.cookie, alice.id)]);
@@ -355,20 +362,62 @@ test('liking requires a compatible profile and concurrent or repeated likes crea
   assert.equal(new Set(ids).size, 1);
   for (const [me, them] of [[alice, bob], [bob, alice]]) {
     const result = await matches(api, me.cookie);
+    assert.equal(Object.hasOwn(result.body.matches[0].other, 'liked'), false);
     assert.deepEqual(result.body.matches.map(match => [match.id, match.other.id, match.isDemo,
       match.unreadCount, match.lastMessage]), [[ids[0], them.id, false, 0, null]]);
   }
 });
 
-test('108 labeled demos seed idempotently with distinct bundled portraits and broad discovery', async t => {
+test('discovery cursors visit eligible people exactly once even after the cursor profile is liked', async t => {
+  const api = await fixture(t);
+  const viewer = await api.register();
+  const blocked = await api.register();
+  const incompatible = await api.register();
+  await profile(api, viewer, { minAge: 18, maxAge: 120 });
+  await profile(api, blocked, { gender: 'man', preferredGenders: ['woman'] });
+  await profile(api, incompatible, { gender: 'man', preferredGenders: ['man'] });
+  assert.equal((await api.request('/blocks/' + blocked.id, { method: 'POST', cookie: viewer.cookie })).status, 204);
+  const expected = api.database.all(`SELECT id FROM users WHERE is_demo = 1
+    AND json_extract(profile, '$.gender') = 'man' ORDER BY id`).map(row => row.id);
+  const get = query => api.request('/discovery' + query, { cookie: viewer.cookie });
+  const first = await get('');
+  assert.equal(first.status, 200);
+  assert.deepEqual(first.body.profiles.map(person => person.id), expected.slice(0, 24));
+  assert.equal(typeof first.body.nextCursor, 'string');
+  const id = first.body.profiles.at(-1).id;
+  assert.equal(first.body.profiles.at(-1).liked, false);
+  assert.equal((await like(api, viewer.cookie, id)).status, 200);
+  const refreshed = await get('');
+  assert.deepEqual(refreshed.body.profiles.map(person => person.id), expected.slice(0, 24));
+  assert.equal(refreshed.body.profiles.at(-1).liked, true);
+  assert.equal(refreshed.body.nextCursor, first.body.nextCursor);
+  assert.equal((await api.request('/discovery/' + blocked.id, { cookie: viewer.cookie })).status, 404);
+  assert.equal((await api.request('/discovery/' + incompatible.id, { cookie: viewer.cookie })).status, 404);
+  const seen = first.body.profiles.map(person => person.id);
+  let nextCursor = first.body.nextCursor;
+  for (let pages = 0; nextCursor && pages < expected.length; pages++) {
+    const next = await get('?limit=7&cursor=' + encodeURIComponent(nextCursor));
+    assert.equal(next.status, 200);
+    assert.ok(next.body.profiles.length <= 7);
+    seen.push(...next.body.profiles.map(person => person.id));
+    nextCursor = next.body.nextCursor;
+  }
+  assert.equal(nextCursor, null);
+  assert.deepEqual(seen, expected);
+  for (const query of ['?cursor=', '?cursor=bad', '?limit=0', '?limit=101', '?limit=2.5', '?limit=2&limit=3']) {
+    assert.equal((await get(query)).status, 400, query);
+  }
+});
+
+test('216 labeled demos seed idempotently with distinct bundled portraits and broad discovery', async t => {
   const api = await fixture(t);
   const demoRows = api.database.all('SELECT id, email, password_hash, photo, profile FROM users WHERE is_demo = 1');
-  assert.equal(demoRows.length, 108);
+  assert.equal(demoRows.length, 216);
   const portraits = new URL('../../web/public/demo/', import.meta.url);
   const originals = (await readdir(portraits)).filter(asset => asset.endsWith('.png'));
   assert.equal(originals.length, 8);
   const originalIds = new Set(originals.map(asset => 'demo-' + asset.slice(0, -4)));
-  assert.equal(new Set(demoRows.map(row => new URL(row.photo, 'https://example.test').pathname)).size, 108);
+  assert.equal(new Set(demoRows.map(row => row.photo)).size, 216);
   const portraitHashes = new Set();
   const genders = { man: 0, woman: 0 };
   for (const row of demoRows) {
@@ -376,12 +425,16 @@ test('108 labeled demos seed idempotently with distinct bundled portraits and br
     assert.equal(row.password_hash, null);
     assert.match(row.photo, /^\/demo\/[a-z-]+\.(?:png|webp)$/);
     const file = await readFile(new URL(row.photo.slice('/demo/'.length), portraits));
-    assert.equal((await sharp(file).metadata()).format, row.photo.split('.').at(-1));
+    const format = row.photo.split('.').at(-1);
+    const metadata = await sharp(file).metadata();
+    assert.equal(metadata.format, format);
+    if (format === 'webp') assert.deepEqual([metadata.width, metadata.height], [512, 512]);
+    await sharp(file).stats();
     portraitHashes.add(createHash('sha256').update(file).digest('hex'));
     if (!originalIds.has(row.id)) genders[JSON.parse(row.profile).gender]++;
   }
-  assert.equal(portraitHashes.size, 108);
-  assert.deepEqual(genders, { man: 50, woman: 50 });
+  assert.equal(portraitHashes.size, 216);
+  assert.deepEqual(genders, { man: 104, woman: 104 });
   for (const asset of originals) {
     const id = 'demo-' + asset.slice(0, -4);
     assert.equal(demoRows.find(row => row.id === id)?.photo, '/demo/' + asset);
@@ -391,24 +444,56 @@ test('108 labeled demos seed idempotently with distinct bundled portraits and br
   const man = await api.register();
   await profile(api, woman, { name: 'Edited account', minAge: 18, maxAge: 100 });
   await profile(api, man, { gender: 'man', preferredGenders: ['woman'], minAge: 18, maxAge: 100 });
-  const discoveredMen = await browse(api, woman.cookie);
-  const discoveredWomen = await browse(api, man.cookie);
-  for (const [result, gender] of [[discoveredMen, 'man'], [discoveredWomen, 'woman']]) {
-    assert.equal(result.status, 200);
-    const candidates = result.body.profiles.filter(person => person.isDemo && !originalIds.has(person.id));
-    assert.equal(candidates.length, 50);
+  async function allDemos(cookie, gender) {
+    const first = await api.request('/discovery?limit=100', { cookie });
+    assert.equal(first.status, 200);
+    assert.equal(first.body.profiles.length, 100);
+    const last = await api.request('/discovery?limit=100&cursor=' + encodeURIComponent(first.body.nextCursor), { cookie });
+    assert.equal(last.status, 200);
+    assert.equal(last.body.nextCursor, null);
+    const people = [...first.body.profiles, ...last.body.profiles];
+    const candidates = people.filter(person => person.isDemo && !originalIds.has(person.id));
+    assert.equal(new Set(candidates.map(person => person.id)).size, 104);
     assert.ok(candidates.every(person => person.gender === gender));
+    return people;
   }
 
-  const demo = discoveredMen.body.profiles.find(person => person.isDemo && !originalIds.has(person.id));
+  const men = await allDemos(woman.cookie, 'man');
+  const women = await allDemos(man.cookie, 'woman');
+  const demo = men.find(person => person.id === 'demo-seeded-adrian-aster');
   assert.ok(demo);
   assert.deepEqual((await matches(api, woman.cookie)).body, { matches: [] });
   assert.equal((await api.request('/auth/login', { method: 'POST',
     body: { email: demo.id + '@example.test', password } })).status, 401);
-  const matched = await like(api, woman.cookie, demo.id);
+  const pending = await like(api, woman.cookie, demo.id);
+  assert.equal(pending.status, 200);
+  assert.deepEqual(pending.body, { match: null });
+  assert.deepEqual((await like(api, woman.cookie, demo.id)).body, { match: null });
+  const likesBetween = () => api.database.all(`SELECT actor_id, target_id FROM likes
+    WHERE (actor_id = ? AND target_id = ?) OR (actor_id = ? AND target_id = ?)`,
+    woman.id, demo.id, demo.id, woman.id).map(row => [row.actor_id, row.target_id]);
+  assert.deepEqual(likesBetween(), [[woman.id, demo.id]]);
+  assert.deepEqual((await matches(api, woman.cookie)).body, { matches: [] });
+  const detail = () => api.request('/discovery/' + demo.id, { cookie: woman.cookie });
+  const { liked: initiallyLiked, ...publicDemo } = demo;
+  assert.equal(initiallyLiked, false);
+  assert.deepEqual((await detail()).body, { profile: publicDemo, liked: true });
+  assert.equal((await browse(api, woman.cookie)).body.profiles.find(person => person.id === demo.id)?.liked, true);
+  for (const person of [...men, ...women].filter(person => person.isDemo)) {
+    assert.equal(person.autoMatches, originalIds.has(person.id), person.id);
+  }
+
+  const matched = await like(api, woman.cookie, 'demo-milo-murmur');
   assert.equal(matched.status, 200);
   assert.equal(matched.body.match.isDemo, true);
-  assert.equal(matched.body.match.other.isDemo, true);
+  assert.equal(matched.body.match.other.autoMatches, true);
+
+  const legacyDemo = 'demo-seeded-ada-alden';
+  const legacyMatch = 'f47d51ff-6c80-47c2-b596-4c9db07d2fb9';
+  api.database.run('INSERT INTO likes (actor_id, target_id) VALUES (?, ?), (?, ?)',
+    man.id, legacyDemo, legacyDemo, man.id);
+  api.database.run('INSERT INTO matches (id, low_id, high_id, created_at) VALUES (?, ?, ?, ?)',
+    legacyMatch, ...[man.id, legacyDemo].sort(), '2026-01-01T00:00:00.000Z');
 
   api.database.run("UPDATE users SET profile = json_set(profile, '$.city', 'Operator edit') WHERE id IN (?, ?)",
     demo.id, 'demo-milo-murmur');
@@ -420,6 +505,11 @@ test('108 labeled demos seed idempotently with distinct bundled portraits and br
   assert.equal(stored.length, 1);
   assert.equal(stored[0].id, matched.body.match.id);
   assert.equal(stored[0].other.city, 'Operator edit');
+  assert.deepEqual(likesBetween(), [[woman.id, demo.id]]);
+  assert.equal((await detail()).body.liked, true);
+  assert.equal((await detail()).body.profile.city, 'Operator edit');
+  assert.deepEqual((await matches(api, man.cookie)).body.matches.map(match => match.id), [legacyMatch]);
+  assert.equal((await like(api, man.cookie, legacyDemo)).body.match.id, legacyMatch);
 });
 
 test('startup replaces shared demo portraits and preserves operator edits', async t => {
@@ -501,6 +591,55 @@ const sendChat = (socket, matchId, clientMessageId, text) =>
 const history = (api, cookie, matchId, query = '') => api.request('/matches/' + matchId + '/messages' + query, { cookie });
 const read = (api, cookie, matchId, throughMessageId) => api.request('/matches/' + matchId + '/read', {
   method: 'POST', cookie, body: { throughMessageId },
+});
+
+test('unlike is idempotent and removes only the signed-in account’s pending like', async t => {
+  const api = await fixture(t);
+  const { alice, bob } = await pair(api);
+  const other = await api.register();
+  await profile(api, other);
+  const path = '/likes/' + bob.id;
+  const unlike = (cookie, requestOrigin = origin) => api.request(path, { method: 'DELETE', cookie, requestOrigin });
+  const listed = async user => (await browse(api, user.cookie)).body.profiles.find(person => person.id === bob.id)?.liked;
+  await like(api, alice.cookie, bob.id);
+  await like(api, other.cookie, bob.id);
+  assert.equal((await unlike()).status, 401);
+  assert.equal((await unlike(alice.cookie, 'https://untrusted.example.test')).status, 403);
+  assert.equal(await listed(alice), true);
+
+  await profile(api, bob, { gender: 'man', preferredGenders: ['man'] });
+  assert.equal((await api.request('/discovery/' + bob.id, { cookie: alice.cookie })).status, 404);
+  for (let i = 0; i < 2; i++) {
+    const removed = await unlike(alice.cookie);
+    assert.equal(removed.status, 200);
+    assert.deepEqual(removed.body, { match: null });
+  }
+  await profile(api, bob, { gender: 'man', preferredGenders: ['woman'] });
+  await api.restart();
+  assert.equal(await listed(alice), false);
+  assert.equal(await listed(other), true);
+  assert.deepEqual((await like(api, alice.cookie, bob.id)).body, { match: null });
+  assert.equal(await listed(alice), true);
+});
+
+test('unlike preserves an active match and its messages when reciprocation wins', async t => {
+  const api = await fixture(t);
+  const { alice, bob } = await pair(api);
+  const matchId = await mutuallyLike(api, alice, bob);
+  const connection = await connect(t, api, alice.cookie);
+  const sent = await sendChat(connection, matchId, 'before-unlike', 'Keep this chat');
+  assert.equal(sent.ok, true);
+  for (const [me, them] of [[alice, bob], [bob, alice]]) {
+    const result = await api.request('/likes/' + them.id, { method: 'DELETE', cookie: me.cookie });
+    assert.equal(result.status, 200);
+    assert.equal(result.body.match.id, matchId);
+    assert.equal((await api.request('/discovery/' + them.id, { cookie: me.cookie })).body.liked, true);
+    assert.deepEqual((await history(api, me.cookie, matchId)).body.messages, [sent.message]);
+  }
+  assert.equal((await api.request('/matches/' + matchId, { method: 'DELETE', cookie: alice.cookie })).status, 204);
+  assert.deepEqual((await api.request('/likes/' + bob.id, { method: 'DELETE', cookie: alice.cookie })).body, { match: null });
+  assert.equal((await like(api, alice.cookie, bob.id)).status, 404);
+  assert.equal((await history(api, alice.cookie, matchId)).status, 404);
 });
 
 test('socket validates origins and sessions on connect and rechecks revocation on every write', async t => {
@@ -630,7 +769,7 @@ test('demo match chat persists a message without a reply', async t => {
   const api = await fixture(t);
   const user = await api.register();
   await profile(api, user);
-  const demo = (await browse(api, user.cookie)).body.profiles.find(person => person.isDemo);
+  const demo = (await browse(api, user.cookie)).body.profiles.find(person => person.id === 'demo-milo-murmur');
   const match = (await like(api, user.cookie, demo.id)).body.match;
   const socket = await connect(t, api, user.cookie);
   const sent = await sendChat(socket, match.id, 'to-demo', 'Hello, demo');
@@ -766,4 +905,55 @@ test('malformed JSON returns a generic error without echoing credential input', 
   });
   assert.equal(result.status, 400);
   assert.deepEqual(result.body, { statusCode: 400, message: 'Malformed JSON body' });
+});
+
+test('activity seeding populates realistic members, matches, conversations, and likes idempotently', async t => {
+  const api = await fixture(t, { seedActivity: true });
+  const signIn = await api.request('/auth/login', {
+    method: 'POST', body: { email: 'demo', password: 'demo' },
+  });
+  assert.equal(signIn.status, 200, JSON.stringify(signIn.body));
+  assert.equal(signIn.body.email, 'demo@quietly.test');
+  assert.equal(signIn.body.profileComplete, true);
+  const cookie = signIn.setCookie.split(';')[0];
+
+  const ownProfile = (await api.request('/profile', { cookie })).body.profile;
+  assert.equal(ownProfile.name, 'Alex Mercer');
+  assert.match(ownProfile.photoUrl, /^\/api\/photos\/.+\.webp$/);
+  const photoResponse = await api.request(ownProfile.photoUrl.replace(/^\/api/, ''), { cookie });
+  assert.equal(photoResponse.status, 200);
+
+  const initialMatches = (await matches(api, cookie)).body.matches;
+  assert.equal(initialMatches.length, 6);
+  assert.deepEqual(
+    initialMatches.map(m => [m.other.name, m.isDemo, m.unreadCount]),
+    [
+      ['Claire Bennett', false, 2],
+      ['Juniper Jot', true, 1],
+      ['Maya Lin', false, 0],
+      ['Sienna Brooks', false, 0],
+      ['Noah Alvarez', false, 0],
+      ['Quill Quartz', true, 0],
+    ],
+  );
+
+  const claireMatch = initialMatches[0];
+  const claireHistory = (await history(api, cookie, claireMatch.id)).body;
+  assert.equal(claireHistory.messages.length, 6);
+  assert.equal(claireHistory.messages.at(-1).senderId, claireMatch.other.id);
+
+  const outgoingPending = await api.request('/discovery/demo-seeded-keira-gale', { cookie });
+  assert.equal(outgoingPending.status, 200);
+  assert.equal(outgoingPending.body.liked, true);
+
+  const elenaId = 'a1000001-0000-4000-8000-000000000007';
+  const reciprocated = await like(api, cookie, elenaId);
+  assert.equal(reciprocated.status, 200);
+  assert.equal(reciprocated.body.match.other.name, 'Elena Vance');
+  assert.equal(reciprocated.body.match.isDemo, false);
+
+  await api.restart();
+  const afterRestart = (await matches(api, cookie)).body.matches;
+  assert.equal(afterRestart.length, 7);
+  assert.equal(afterRestart[0].other.name, 'Elena Vance');
 });
