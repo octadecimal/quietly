@@ -2,6 +2,7 @@ import { copyFileSync, existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { hashPassword } from './auth.js';
+import { DEMO_USER_ACCOUNT } from './config.js';
 import { Database } from './database.js';
 import type { Profile } from './profiles.js';
 
@@ -10,6 +11,7 @@ export const SEEDED_MEMBER_PASSWORD = 'quietly-demo';
 interface SeedMember {
   id: string;
   email: string;
+  password?: string;
   dateOfBirth: string;
   demoPortrait?: string;
   photoSuffix: string;
@@ -18,8 +20,9 @@ interface SeedMember {
 
 export const SEEDED_MEMBERS: readonly SeedMember[] = [
   {
-    id: 'a1000001-0000-4000-8000-000000000001',
-    email: 'alex@quietly.test',
+    id: DEMO_USER_ACCOUNT.id,
+    email: DEMO_USER_ACCOUNT.email,
+    password: DEMO_USER_ACCOUNT.password,
     dateOfBirth: '1993-05-14',
     demoPortrait: 'seeded-benji-bell.webp',
     photoSuffix: '11111111-1111-4111-8111-111111111101',
@@ -315,8 +318,15 @@ function ensureMemberPhoto(uploadsDir: string, member: SeedMember): string | nul
 }
 
 export async function seedActivity(db: Database, dataDir: string) {
-  const existing = db.get('SELECT 1 FROM users WHERE email = ?', SEEDED_MEMBERS[0].email);
+  const existing = db.get('SELECT 1 FROM users WHERE email = ?', DEMO_USER_ACCOUNT.email);
   if (existing) return;
+
+  const demoPasswordHash = await hashPassword(DEMO_USER_ACCOUNT.password);
+  const legacyAlex = db.get<{ id: string }>('SELECT id FROM users WHERE id = ? AND email = ?', DEMO_USER_ACCOUNT.id, 'alex@quietly.test');
+  if (legacyAlex) {
+    db.run('UPDATE users SET email = ?, password_hash = ? WHERE id = ?', DEMO_USER_ACCOUNT.email, demoPasswordHash, DEMO_USER_ACCOUNT.id);
+    return;
+  }
 
   const passwordHash = await hashPassword(SEEDED_MEMBER_PASSWORD);
   const uploadsDir = join(dataDir, 'uploads');
@@ -328,10 +338,11 @@ export async function seedActivity(db: Database, dataDir: string) {
     for (const member of SEEDED_MEMBERS) {
       if (db.get('SELECT 1 FROM users WHERE id = ? OR email = ?', member.id, member.email)) continue;
       const photo = ensureMemberPhoto(uploadsDir, member);
+      const memberHash = member.password === DEMO_USER_ACCOUNT.password ? demoPasswordHash : passwordHash;
       db.run(`
         INSERT INTO users (id, email, password_hash, date_of_birth, is_demo, profile, photo)
         VALUES (?, ?, ?, ?, 0, ?, ?)
-      `, member.id, member.email, passwordHash, member.dateOfBirth, JSON.stringify(member.profile), photo);
+      `, member.id, member.email, memberHash, member.dateOfBirth, JSON.stringify(member.profile), photo);
       insertedMembers.add(member.id);
     }
 

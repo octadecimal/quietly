@@ -6,7 +6,7 @@ import { createHash, randomBytes, randomUUID, scrypt as derive, timingSafeEqual 
 import { EventEmitter } from 'node:events';
 import { promisify } from 'node:util';
 import type { CookieOptions, Request, Response } from 'express';
-import { CONFIG, TEST_ACCOUNT, type AppConfig } from './config.js';
+import { CONFIG, DEMO_USER_ACCOUNT, TEST_ACCOUNT, type AppConfig } from './config.js';
 import { Database } from './database.js';
 import { ageOn, fields, RateLimit } from './validation.js';
 
@@ -36,12 +36,14 @@ function tokenHash(cookie?: string): string | undefined {
   return token && createHash('sha256').update(token).digest('hex');
 }
 
-function parseCredentials(body: Record<string, unknown>, registering: boolean, allowTestAlias = false) {
+function parseCredentials(body: Record<string, unknown>, registering: boolean, allowTestAlias = false, allowDemoAlias = false) {
   const email = typeof body.email === 'string' && body.email.length <= 254
     ? body.email.trim().toLowerCase()
     : '';
   const password = body.password;
-  const validIdentifier = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || (allowTestAlias && email === 'test');
+  const validIdentifier = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
+    || (allowTestAlias && email === 'test')
+    || (allowDemoAlias && email === 'demo');
   if (!validIdentifier ||
       typeof password !== 'string' || Buffer.byteLength(password) > 128 ||
       password.length < (registering ? 10 : 1)) {
@@ -101,18 +103,22 @@ export class Auth {
 
   async login(input: unknown) {
     const body = fields(input, ['email', 'password']);
-    const { email, password } = parseCredentials(body, false, this.config.testAccount);
+    const { email, password } = parseCredentials(body, false, this.config.testAccount, this.config.seedActivity);
     const isTestAlias = email === 'test';
+    const isDemoAlias = email === 'demo';
+    const lookupEmail = isTestAlias ? TEST_ACCOUNT.email : isDemoAlias ? DEMO_USER_ACCOUNT.email : email;
     const row = this.db.get<{ id: string; hash: string }>(
       'SELECT id, password_hash AS hash FROM users WHERE email = ? AND is_demo = 0',
-      isTestAlias ? TEST_ACCOUNT.email : email,
+      lookupEmail,
     );
     const stored = row?.hash.split(':');
     const salt = stored ? Buffer.from(stored[0], 'hex') : dummySalt;
     const expected = stored ? Buffer.from(stored[1], 'hex') : Buffer.alloc(64);
     const candidate = await scrypt(password, salt, 64) as Buffer;
     if (!timingSafeEqual(candidate, expected) || !row ||
-        (isTestAlias && row.id !== TEST_ACCOUNT.id) || !this.account(row.id)) {
+        (isTestAlias && row.id !== TEST_ACCOUNT.id) ||
+        (isDemoAlias && row.id !== DEMO_USER_ACCOUNT.id) ||
+        !this.account(row.id)) {
       throw new UnauthorizedException('Invalid email or password');
     }
     return row.id;

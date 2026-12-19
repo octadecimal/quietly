@@ -17,8 +17,9 @@ export function AuthScreen({ signup }: { signup: boolean }) {
     const password = String(data.get('password') ?? '');
     const dateOfBirth = String(data.get('dateOfBirth') ?? '');
     try {
-      const isTestAlias = !signup && email.toLowerCase() === 'test';
-      if ((!isTestAlias && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) || email.length > 254) {
+      const normalized = email.toLowerCase();
+      const isAlias = !signup && (normalized === 'test' || normalized === 'demo');
+      if ((!isAlias && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) || email.length > 254) {
         throw new Error(signup ? 'Enter a valid email address.' : 'Enter a valid email address or username.');
       }
       if (new TextEncoder().encode(password).length > 128 || password.length < (signup ? 10 : 1)) {
@@ -29,6 +30,19 @@ export function AuthScreen({ signup }: { signup: boolean }) {
       setBusy(true);
       const account = signup ? await api.register({ email, password, dateOfBirth, isIntrovert: true })
         : await api.login({ email, password });
+      setSession(account);
+    } catch (failure) {
+      setError(errorText(failure));
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function loginDemo() {
+    if (busy) return;
+    setError('');
+    setBusy(true);
+    try {
+      const account = await api.login({ email: 'demo', password: 'demo' });
       setSession(account);
     } catch (failure) {
       setError(errorText(failure));
@@ -57,5 +71,11 @@ export function AuthScreen({ signup }: { signup: boolean }) {
     <p className="auth-switch">{signup
       ? <>Already have an account? <RouteLink href="#/login">Sign in</RouteLink></>
       : <>New to Quietly? <RouteLink href="#/signup">Create an account</RouteLink></>}</p>
+    <div className="auth-demo">
+      <p className="small muted">Want to explore first? Try a pre-populated account with active matches and messages.</p>
+      <button type="button" className="button demo-login" disabled={busy} onClick={() => void loginDemo()}>
+        {busy ? 'Please wait…' : 'Login as Demo'}
+      </button>
+    </div>
   </section>;
 }
