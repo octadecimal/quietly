@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { ChatGateway } from './chat.gateway.js';
 import { Database } from './database.js';
 import { seedDemos, seedTestAccount } from './seed.js';
+import { seedActivity } from './seed-activity.js';
 import { AppModule } from './app.module.js';
 import type { AppConfig } from './config.js';
 
@@ -37,6 +38,7 @@ export async function createApp(config: AppConfig, log = false) {
   const db = app.get(Database);
   seedDemos(db);
   if (config.testAccount) await seedTestAccount(db);
+  if (config.seedActivity) await seedActivity(db, config.dataDir);
   app.get(ChatGateway).attach(app.getHttpServer(), config.origins);
   await app.init();
   return app;
@@ -51,6 +53,7 @@ async function main() {
       .split(',').map(origin => origin.trim()).filter(Boolean),
     secureCookies: process.env.QUIETLY_SECURE_COOKIES === 'true',
     testAccount: process.env.QUIETLY_TEST_ACCOUNT === 'true',
+    seedActivity: process.env.QUIETLY_SEED_ACTIVITY !== 'false',
   }, true);
   app.enableShutdownHooks();
   await app.listen(port, '127.0.0.1');

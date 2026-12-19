@@ -3,6 +3,7 @@ export interface AppConfig {
   origins: string[];
   secureCookies: boolean;
   testAccount?: boolean;
+  seedActivity?: boolean;
 }
 
 export const CONFIG = Symbol('Quietly configuration');

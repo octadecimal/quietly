@@ -906,3 +906,53 @@ test('malformed JSON returns a generic error without echoing credential input', 
   assert.equal(result.status, 400);
   assert.deepEqual(result.body, { statusCode: 400, message: 'Malformed JSON body' });
 });
+
+test('activity seeding populates realistic members, matches, conversations, and likes idempotently', async t => {
+  const api = await fixture(t, { seedActivity: true });
+  const signIn = await api.request('/auth/login', {
+    method: 'POST', body: { email: 'alex@quietly.test', password: 'quietly-demo' },
+  });
+  assert.equal(signIn.status, 200, JSON.stringify(signIn.body));
+  assert.equal(signIn.body.profileComplete, true);
+  const cookie = signIn.setCookie.split(';')[0];
+
+  const ownProfile = (await api.request('/profile', { cookie })).body.profile;
+  assert.equal(ownProfile.name, 'Alex Mercer');
+  assert.match(ownProfile.photoUrl, /^\/api\/photos\/.+\.webp$/);
+  const photoResponse = await api.request(ownProfile.photoUrl.replace(/^\/api/, ''), { cookie });
+  assert.equal(photoResponse.status, 200);
+
+  const initialMatches = (await matches(api, cookie)).body.matches;
+  assert.equal(initialMatches.length, 6);
+  assert.deepEqual(
+    initialMatches.map(m => [m.other.name, m.isDemo, m.unreadCount]),
+    [
+      ['Claire Bennett', false, 2],
+      ['Juniper Jot', true, 1],
+      ['Maya Lin', false, 0],
+      ['Sienna Brooks', false, 0],
+      ['Noah Alvarez', false, 0],
+      ['Quill Quartz', true, 0],
+    ],
+  );
+
+  const claireMatch = initialMatches[0];
+  const claireHistory = (await history(api, cookie, claireMatch.id)).body;
+  assert.equal(claireHistory.messages.length, 6);
+  assert.equal(claireHistory.messages.at(-1).senderId, claireMatch.other.id);
+
+  const outgoingPending = await api.request('/discovery/demo-seeded-keira-gale', { cookie });
+  assert.equal(outgoingPending.status, 200);
+  assert.equal(outgoingPending.body.liked, true);
+
+  const elenaId = 'a1000001-0000-4000-8000-000000000007';
+  const reciprocated = await like(api, cookie, elenaId);
+  assert.equal(reciprocated.status, 200);
+  assert.equal(reciprocated.body.match.other.name, 'Elena Vance');
+  assert.equal(reciprocated.body.match.isDemo, false);
+
+  await api.restart();
+  const afterRestart = (await matches(api, cookie)).body.matches;
+  assert.equal(afterRestart.length, 7);
+  assert.equal(afterRestart[0].other.name, 'Elena Vance');
+});
